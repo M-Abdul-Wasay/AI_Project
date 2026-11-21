@@ -1,0 +1,8 @@
+models/
+outputs/
+.venv/
+*.gguf
+*.db
+__pycache__/
+app/build/
+.dart_tool/
