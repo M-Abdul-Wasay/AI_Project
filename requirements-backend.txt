@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+httpx
+psutil
+python-multipart
+python-pptx
+pypdf
+sentence-transformers
+chromadb
