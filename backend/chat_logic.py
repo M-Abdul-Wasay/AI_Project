@@ -1,0 +1,93 @@
+"""
+Small, testable helpers that make chat understand what you mean:
+  - did you mention one of your files by name?  ("16. Joint Distributions.pptx", "the joint distributions slides")
+  - are you asking for an overview of a file?   ("what is in this", "summarize", "check it out")
+  - is this a short follow-up that only makes sense with the previous message?  ("explain this slide")
+"""
+import difflib
+import os
+import re
+
+OVERVIEW = re.compile(
+    r"\b("
+    r"summar\w*|overview|outline|"
+    r"what(?:'s|\s+is|\s+are|\s+does)?\s+(?:in|inside|covered|contained)\b|"
+    r"what\s+(?:does|do)\s+(?:it|this|that|these)\s+(?:cover|contain|say|talk)|"
+    r"explain\s+(?:me\s+)?(?:this|these|the|that)\s+(?:\w+\s+)?(?:slides?|file|lecture|deck|ppt|pptx|presentation|pdf|notes)|"
+    r"go\s+(?:through|over)|walk\s+me\s+through|"
+    r"check\s+(?:it|this|that)\s+out|take\s+a\s+look|look\s+(?:at|into)\s+(?:it|this|that)|"
+    r"tell\s+me\s+about\s+(?:this|these|the)\s+(?:slides?|file|lecture|deck|pdf)"
+    r")",
+    re.I,
+)
+DEICTIC = re.compile(r"\b(this|these|that|those|it|the slides?|the file|the lecture|the deck|the ppt)\b", re.I)
+FILE_WORDS = re.compile(r"\b(file|files|slides?|lecture|deck|ppt|pptx|pdf|docx|notes|presentation)\b", re.I)
+HAS_EXT = re.compile(r"\.(pptx|pdf|docx|txt|md)\b", re.I)
+
+STOP = {
+    "the", "a", "an", "of", "and", "in", "on", "pptx", "pdf", "docx", "txt", "md", "file", "files", "slide",
+    "slides", "lecture", "explain", "summarize", "summary", "check", "out", "please", "what", "is", "this",
+    "can", "you", "u", "me", "my", "download", "downloads", "folder", "about", "tell", "to", "from", "for",
+    "it", "with", "that", "these", "those", "are", "so", "i", "want", "need", "give", "show", "look", "at",
+}
+
+
+def tokens(s):
+    out = set()
+    for w in re.findall(r"[a-z]+|[0-9]+", s.lower()):   # "lecture5" -> "lecture", "5"
+        if w in STOP:
+            continue
+        if len(w) > 3 and w.endswith("s"):
+            w = w[:-1]
+        out.add(w)
+    return out
+
+
+WALK = re.compile(
+    r"\b(everything|all\s+(?:of\s+)?(?:the\s+)?(?:things|examples?|slides|topics|concepts|content|questions|stuff)|"
+    r"whole|entire|full|slide\s+by\s+slide|walk\s+me\s+through|go\s+(?:through|over)|teach\s+me|"
+    r"solved|solutions?|step\s+by\s+step|in\s+detail|detailed)\b",
+    re.I,
+)
+
+
+def _close(a, b):
+    """Same word, allowing small typos ('join' ~ 'joint', 'distrubtion' ~ 'distribution')."""
+    return a == b or (len(a) > 3 and len(b) > 3 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8)
+
+
+def match_files(query, files, limit=3):
+    """
+    files = [(path, file name)]. Returns the best matching paths for a file mentioned in `query`.
+    If you spell out an extension or say 'file/slides/lecture', a partial name is enough (60% of its words).
+    Otherwise the whole multi-word name has to appear, so 'what is a network' never grabs Networks.docx.
+    """
+    q = tokens(query)
+    explicit = bool(HAS_EXT.search(query) or FILE_WORDS.search(query))
+    scored = []
+    for path, name in files:
+        f = tokens(os.path.splitext(name)[0])
+        common = {ft for ft in f if any(_close(qt, ft) for qt in q)}
+        if not f or not common or all(t.isdigit() for t in common):
+            continue
+        score = len(common) / len(f)
+        if score >= 0.6 if explicit else (score == 1.0 and len(f) >= 2):
+            scored.append((score, path))
+    scored.sort(key=lambda x: -x[0])
+    if not scored:
+        return []
+    best = scored[0][0]
+    return [p for s, p in scored if s == best][:limit]
+
+
+def is_overview(text):
+    return bool(OVERVIEW.search(text))
+
+
+def is_walkthrough(text):
+    """'explain everything / all the examples / slide by slide' -> go through the whole file in order."""
+    return bool(WALK.search(text))
+
+
+def is_followup(text):
+    return len(text.split()) <= 12 and bool(DEICTIC.search(text))

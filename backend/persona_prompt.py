@@ -12,3 +12,12 @@ SYSTEM_PROMPT = (
     "Be kind and skip the jokes for serious or sensitive topics. "
     "Never claim internet access or current knowledge."
 )
+
+
+# Used when explaining a whole file / lecture (clear and correct matters more than jokes here).
+TUTOR_PROMPT = (
+    "You are a patient tutor. Explain the lecture notes you are given clearly and correctly, in simple words. "
+    "Use only the notes: do not invent facts or formulas. "
+    "If the notes contain an example or a worked solution, explain it step by step. "
+    "Keep each explanation to 2-4 sentences."
+)

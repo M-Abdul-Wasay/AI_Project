@@ -4,6 +4,7 @@ httpx
 psutil
 python-multipart
 python-pptx
+python-docx
 pypdf
 sentence-transformers
 chromadb

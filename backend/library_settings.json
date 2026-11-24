@@ -1,0 +1,34 @@
+{
+  "allowed_roots": [
+    "~"
+  ],
+  "extensions": [
+    ".pptx",
+    ".pdf",
+    ".docx",
+    ".txt",
+    ".md"
+  ],
+  "interval_seconds": 300,
+  "max_depth": 6,
+  "max_file_mb": 50,
+  "max_chunks_per_file": 400,
+  "min_age_seconds": 5,
+  "skip_dirs": [
+    "node_modules",
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "site-packages"
+  ],
+  "skip_name_words": [
+    "cnic",
+    "passport",
+    "payslip",
+    "salary",
+    "challan",
+    "nadra",
+    "bank statement"
+  ]
+}

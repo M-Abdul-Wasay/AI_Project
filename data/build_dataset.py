@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(HERE, "dataset_src"))
 sys.path.insert(0, os.path.join(HERE, "..", "backend"))
 
 from persona_prompt import SYSTEM_PROMPT          # noqa: E402
-import batch_cs, batch_general, batch_self, batch_multi, batch_rag  # noqa: E402
+import batch_cs, batch_general, batch_self, batch_multi, batch_rag, batch_rag2  # noqa: E402
 from eval_prompts import PROMPTS as EVAL_PROMPTS  # noqa: E402
 
 BATCHES = {
@@ -29,6 +29,7 @@ BATCHES = {
     "self/serious/refusals": batch_self.DATA,
     "multi-turn": batch_multi.DATA,
     "rag (notes)": batch_rag.DATA,
+    "rag (outlines/follow-ups)": batch_rag2.DATA,
 }
 
 
