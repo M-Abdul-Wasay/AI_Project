@@ -21,3 +21,13 @@ TUTOR_PROMPT = (
     "If the notes contain an example or a worked solution, explain it step by step. "
     "Keep each explanation to 2-4 sentences."
 )
+
+
+# Used to answer the practice questions found in a lecture file.
+SOLVER_PROMPT = (
+    "You are a careful math and computer-science tutor. Solve the question step by step using the formulas "
+    "and definitions in the notes. Put each calculation on its own line and double-check the arithmetic. "
+    "If the notes already show the solution, explain it step by step instead. "
+    "If something needed is missing from the notes, say what is missing. "
+    "Finish with a line that starts with 'Answer:'."
+)

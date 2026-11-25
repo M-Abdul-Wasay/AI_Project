@@ -46,9 +46,22 @@ def tokens(s):
 WALK = re.compile(
     r"\b(everything|all\s+(?:of\s+)?(?:the\s+)?(?:things|examples?|slides|topics|concepts|content|questions|stuff)|"
     r"whole|entire|full|slide\s+by\s+slide|walk\s+me\s+through|go\s+(?:through|over)|teach\s+me|"
-    r"solved|solutions?|step\s+by\s+step|in\s+detail|detailed)\b",
+    r"in\s+detail|detailed)\b",
     re.I,
 )
+
+
+SOLVE = re.compile(
+    r"\b(solve[ds]?|solving|solutions?|work(?:ed)?\s+out|answers?\s+(?:to|of|for)|"
+    r"(?:the|all|these|those|every|each)\s+(?:\w+\s+)?(?:questions?|problems?|exercises?|examples?))\b",
+    re.I,
+)
+Q_WORDS = re.compile(
+    r"\b(find|calculate|compute|determine|evaluate|solve|show\s+that|prove|how\s+many|"
+    r"what\s+is\s+the\s+(?:probability|value|expected|variance|mean)|derive|simplify|trace|write\s+a\s+program)\b",
+    re.I,
+)
+Q_TAG = re.compile(r"\b(question|exercise|problem|practice|quiz|homework|assignment|example)\b|\bq\s*\d+\b", re.I)
 
 
 def _close(a, b):
@@ -82,6 +95,19 @@ def match_files(query, files, limit=3):
 
 def is_overview(text):
     return bool(OVERVIEW.search(text))
+
+
+def is_solve(text):
+    """'solve the questions / all the examples / answers to the problems'"""
+    return bool(SOLVE.search(text))
+
+
+def looks_like_question(text):
+    """Is this slide/page a practice question or worked example (rather than a definition)?"""
+    t = text.strip()
+    if "?" in t and len(t.split()) >= 6:
+        return True
+    return bool(Q_WORDS.search(t) and (Q_TAG.search(t) or re.search(r"\d", t)))
 
 
 def is_walkthrough(text):

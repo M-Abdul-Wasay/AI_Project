@@ -8,6 +8,7 @@ Commands:
   /use <number|all>   chat about ONE folder, or about everything
   /remove <number>    forget a folder
   /files [number]     every file learned (0 chunks = nothing readable), optionally for one folder
+  /peek <file name>   show what the assistant read from a file, slide by slide (Q = counted as a question)
   /debug              show / hide the exact notes the model receives
   /scan               re-check all folders now
   /rescan             re-read EVERY file again from scratch (slow, use if answers look wrong)
@@ -123,6 +124,15 @@ def command(line):
             print(f"   {r['chunks']:>4} chunks  {r['status']:<6} {r['file']}  {r['note']}")
         if len(rows) > 40:
             print(f"   ... and {len(rows) - 40} more")
+    elif cmd == "/peek":
+        r = httpx.get(f"{BASE}/peek", params={"name": arg})
+        if r.status_code != 200:
+            print("  ", r.json().get("detail"))
+            return
+        d = r.json()
+        print(f"  {d['file']}: {len(d['slides'])} slides/pages with text")
+        for s in d["slides"]:
+            print(f"  {'Q' if s['question'] else ' '} [{s['source'].split(', ', 1)[-1]}] {s['text'][:110]}")
     elif cmd == "/debug":
         global debug
         debug = not debug
@@ -151,7 +161,8 @@ def ask(text):
                 s = d["stats"]
                 print(f"\n   {s['ttft']}s to first token | {s['tps']} tok/s | {s['ram_mb']} MB")
                 if d.get("focus"):
-                    print(f"   talking about: {d['focus']}  (mode: {d.get('mode')})")
+                    model = "" if d.get("solver") is None else f"  [{'stronger model' if d['solver'] else 'main model'}]"
+                    print(f"   talking about: {d['focus']}  (mode: {d.get('mode')}){model}")
                 for m in d.get("matches", []):
                     print(f"   from: {m['source']}  (distance {m['dist']})")
                 if d.get("prompt"):

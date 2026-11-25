@@ -22,9 +22,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 import chat_logic
-from llm import llm_alive, stream_reply
+from llm import llm_alive, solver_alive, stream_reply
 from memory import get_context, reset, save_turn
-from persona_prompt import SYSTEM_PROMPT, TUTOR_PROMPT
+from persona_prompt import SOLVER_PROMPT, SYSTEM_PROMPT, TUTOR_PROMPT
 
 try:
     import rag
@@ -110,6 +110,7 @@ async def health():
     return {
         "backend": True,
         "llm": await llm_alive(),
+        "solver": await solver_alive(),
         "rag": rag is not None,
         "indexing": bool(indexer and any(f["state"] in ("queued", "indexing") for f in indexer.list_folders())),
     }
@@ -127,8 +128,10 @@ async def _retrieve(m):
         FOCUS[m.session_id] = focus
 
     # "explain everything / all the examples" -> go through the whole file, a few slides at a time
-    if focus and chat_logic.is_walkthrough(m.text):
-        return [], "walkthrough", focus
+    if focus:
+        walk, solve = chat_logic.is_walkthrough(m.text), chat_logic.is_solve(m.text)
+        if walk or solve:
+            return [], ("walk+solve" if walk and solve else "solve" if solve else "walkthrough"), focus
 
     # "what is in this file?" / "check it out" -> give the model an outline of the whole file
     if focus and chat_logic.is_overview(m.text):
@@ -179,29 +182,73 @@ def _label(group):
     return f"{kind} {a}" if a == b else f"{kind}s {a}-{b}"
 
 
-async def _walkthrough(m, focus):
-    """Explain a whole file in order, a few slides per model call, streamed as one answer."""
+def _question_chunks(chunks, cap=8):
+    """Slides/pages that look like practice questions, each with the next slide if it is the solution."""
+    out = []
+    for i, c in enumerate(chunks):
+        if chat_logic.looks_like_question(c["text"]):
+            nxt = chunks[i + 1] if i + 1 < len(chunks) else None
+            sol = nxt if nxt and re.match(r"\s*(solution|sol\b|ans(wer)?\b)", nxt["text"], re.I) else None
+            out.append((c, sol))
+            if len(out) == cap:
+                break
+    return out
+
+
+async def _file_session(m, focus, walk, solve):
+    """
+    Work through a whole file in order, streamed as one answer:
+      walk  -> explain every few slides
+      solve -> find the practice questions, pull the relevant theory, solve each step by step
+    Uses the stronger "solver" model when it is running, otherwise the main model.
+    """
     chunks = await asyncio.to_thread(rag.file_chunks, focus["path"])
-    done = {"done": True, "sources": [focus["name"]], "matches": [], "mode": "walkthrough", "focus": focus["name"]}
+    use_solver = await solver_alive()
+    mode = "walk+solve" if (walk and solve) else "solve" if solve else "walkthrough"
+    done = {"done": True, "sources": [focus["name"]], "matches": [], "mode": mode,
+            "focus": focus["name"], "solver": use_solver}
     if not chunks:
         yield sse({"token": "I couldn't find any readable text in that file. It may be made of pictures."})
         yield sse({**done, "stats": {"ttft": 0, "tps": 0, "tokens": 0, "ram_mb": llm_ram_mb()}, "parts": 0})
         return
 
-    groups = _group(chunks)
-    start, first, ntok, full = time.perf_counter(), None, 0, ""
-    try:
-        for i, grp in enumerate(groups, 1):
-            head = ("" if i == 1 else "\n\n") + f"== {_label(grp)} ==\n"
-            full += head
-            yield sse({"token": head, "progress": {"part": i, "of": len(groups)}})
+    parts = []          # each: {"head", "msgs" (None = header only), "max", "temp"}
+    if walk:
+        for grp in _group(chunks):
             notes = "\n\n".join(f"[{c['source']}]\n{c['text']}" for c in grp)
-            msgs = [
+            parts.append({"head": f"== {_label(grp)} ==", "max": 220, "temp": 0.4, "msgs": [
                 {"role": "system", "content": TUTOR_PROMPT},
                 {"role": "user", "content": f"Notes:\n{notes}\n\nQuestion: Explain these slides clearly. "
-                                            "If they contain an example or a worked solution, explain it step by step."},
-            ]
-            async for tok, _t, _n, _e in stream_reply(msgs, max_tokens=220, temperature=0.4):
+                                            "If they contain an example or a worked solution, explain it step by step."}]})
+    if solve:
+        questions = _question_chunks(chunks)
+        if walk:
+            parts.append({"head": "== PRACTICE QUESTIONS ==", "msgs": None})
+        if not questions:
+            parts.append({"head": "I couldn't find any practice questions in that file. "
+                                  "(If they are pictures, I can't read them.)", "msgs": None})
+        for n, (c, sol) in enumerate(questions, 1):
+            theory = await asyncio.to_thread(rag.search, c["text"][:300], 4, 0.95, None, focus["path"])
+            theory = [h for h in theory if h["text"] != c["text"] and h["source"] != c["source"]][:2]
+            notes = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in theory) or "(no other notes found)"
+            user = f"Notes (theory from the same lecture):\n{notes}\n\nQuestion [{c['source']}]:\n{c['text']}\n"
+            if sol:
+                user += f"\nThe next slide [{sol['source']}] shows:\n{' '.join(sol['text'].split()[:150])}\n"
+            user += "\nSolve it step by step."
+            where = c["source"].split(", ", 1)[-1]
+            parts.append({"head": f"== Question {n} ({where}) ==", "max": 450, "temp": 0.2, "msgs": [
+                {"role": "system", "content": SOLVER_PROMPT}, {"role": "user", "content": user}]})
+
+    start, first, ntok, full = time.perf_counter(), None, 0, ""
+    try:
+        for i, part in enumerate(parts, 1):
+            head = ("" if i == 1 else "\n\n") + part["head"] + "\n"
+            full += head
+            yield sse({"token": head, "progress": {"part": i, "of": len(parts)}})
+            if part["msgs"] is None:
+                continue
+            async for tok, _t, _n, _e in stream_reply(part["msgs"], max_tokens=part["max"],
+                                                      temperature=part["temp"], solver=True):
                 if first is None:
                     first = time.perf_counter() - start
                 ntok += 1
@@ -217,7 +264,7 @@ async def _walkthrough(m, focus):
     elapsed = time.perf_counter() - start
     gen = max(elapsed - (first or 0), 1e-6)
     save_turn(m.session_id, m.text, full[:600])
-    yield sse({**done, "parts": len(groups),
+    yield sse({**done, "parts": len(parts),
                "stats": {"ttft": round(first or 0, 2), "tps": round(ntok / gen, 1), "tokens": ntok, "ram_mb": llm_ram_mb()}})
 
 
@@ -229,8 +276,10 @@ async def chat(m: Msg):
         print(f"[warn] retrieval failed: {e}")
         hits, mode, focus = [], "none", None
 
-    if mode == "walkthrough":
-        return StreamingResponse(_walkthrough(m, focus), media_type="text/event-stream")
+    if mode in ("walkthrough", "solve", "walk+solve"):
+        return StreamingResponse(
+            _file_session(m, focus, walk=mode in ("walkthrough", "walk+solve"), solve=mode in ("solve", "walk+solve")),
+            media_type="text/event-stream")
 
     user_msg = m.text
     if hits:
@@ -247,7 +296,7 @@ async def chat(m: Msg):
         reply = ""
         ttft, n, elapsed = 0.0, 0, 0.0
         try:
-            async for tok, ttft, n, elapsed in stream_reply(messages):
+            async for tok, ttft, n, elapsed in stream_reply(messages, solver=(mode == "outline")):
                 reply += tok
                 yield sse({"token": tok})
         except (httpx.ConnectError, httpx.ConnectTimeout):
@@ -335,6 +384,22 @@ def files(folder_id: Optional[str] = None):
     """Every learned file with its chunk count (0 chunks = nothing readable in it)."""
     _need_indexer()
     return {"files": indexer.file_status(folder_id)}
+
+
+@app.get("/peek")
+def peek(name: str):
+    """Show how a learned file looks to the assistant, slide by slide, and which slides count as questions."""
+    _need_indexer()
+    files = indexer.list_files()
+    hit = chat_logic.match_files(name + " file", files) or [p for p, n in files if name.lower() in n.lower()]
+    if not hit:
+        raise HTTPException(404, "No learned file matches that name (try /files).")
+    chunks = rag.file_chunks(hit[0])
+    return {
+        "file": os.path.basename(hit[0]),
+        "slides": [{"source": c["source"], "question": chat_logic.looks_like_question(c["text"]),
+                    "text": " ".join(c["text"].split()[:60])} for c in chunks],
+    }
 
 
 @app.get("/library")
