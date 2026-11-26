@@ -117,3 +117,25 @@ def is_walkthrough(text):
 
 def is_followup(text):
     return len(text.split()) <= 12 and bool(DEICTIC.search(text))
+
+
+SMALLTALK = re.compile(
+    r"^\s*(?:hi+|hello+|hey+|yo|salam|assalam\w*|thanks?(?:\s+you)?|thx|ok(?:ay)?|cool|nice|great|good\s+(?:morning|night|evening|afternoon)|"
+    r"bye|goodbye|see\s+you|lol|haha+|hmm+|yes|no|yeah|yep|nope|sure|please|sorry|wow)\b[\s!.,?]*(?:\w+\W*){0,3}$",
+    re.I,
+)
+REFERS_LAST = re.compile(
+    r"\b(?:make|turn|convert|put|save|export)\s+(?:this|that|it|the\s+above)\b|"
+    r"\b(?:of|from|with|using)\s+(?:this|that|the\s+above|your\s+(?:last\s+)?(?:answer|reply|response))\b",
+    re.I,
+)
+
+
+def is_smalltalk(text):
+    """Greetings / thanks / one-word replies: never attach lecture notes to these."""
+    return bool(SMALLTALK.match(text)) or len(text.split()) <= 1
+
+
+def refers_to_last_reply(text):
+    """'make this into a docx', 'a document of that'  (NOT 'a file that reverses a string')"""
+    return bool(REFERS_LAST.search(text))

@@ -1,33 +1,64 @@
 """
 Terminal client for the backend (no Flutter needed). Run:  python test_chat.py
-
-Commands:
-  /folders            list your lecture folders and their status
-  /browse [path]      list sub-folders (no path = starting points)
-  /add <path>         open a lecture folder (it is learned in the background)
-  /use <number|all>   chat about ONE folder, or about everything
-  /remove <number>    forget a folder
-  /files [number]     every file learned (0 chunks = nothing readable), optionally for one folder
-  /peek <file name>   show what the assistant read from a file, slide by slide (Q = counted as a question)
-  /debug              show / hide the exact notes the model receives
-  /scan               re-check all folders now
-  /rescan             re-read EVERY file again from scratch (slow, use if answers look wrong)
-  /help               show this list
-Anything else is sent to the assistant.
+Your chat is remembered between runs. Type /help for commands. Ctrl+C to quit.
 """
 import json
-import sys
+import os
 import time
 import uuid
 
 import httpx
 
 BASE = "http://127.0.0.1:8000"
-sid = str(uuid.uuid4())
+HERE = os.path.dirname(os.path.abspath(__file__))
+SESSION_FILE = os.path.join(HERE, ".chat_session")
+
+HELP = """
+  CHAT
+    just type a message
+    /newchat              start a fresh conversation (long-term memory is kept)
+    /model auto|main|strong   which model answers normal chat (strong = the 3B model, if running)
+    /debug                show / hide the exact prompt the model receives
+  MEMORY (the assistant remembers you between chats)
+    my name is ...        it picks up facts like this by itself
+    remember that ...     save something;   forget ...   remove something
+    what do you know about me
+    /memory               list what it remembers (with numbers)
+    /remember <text>      save a fact          /forget <number>   delete one
+  FILES IT MAKES   (say it in plain words, e.g.)
+    make a docx study guide of <file name>
+    make flashcards for <file name>      create a word document with all the questions solved from <file name>
+    save this as notes.md                write a python file that reverses a string called rev.py
+    /outputs              list the files it has made
+  LECTURE FOLDERS
+    /folders  /browse [path]  /add <path>  /use <number|all>  /remove <number>  /scan  /rescan
+    /files [number]       every file learned (0 chunks = nothing readable)
+    /peek <file name>     what it read from a file, slide by slide (Q = counted as a question)
+"""
+
+
+def load_session():
+    try:
+        return open(SESSION_FILE).read().strip() or None
+    except OSError:
+        return None
+
+
+def new_session():
+    sid = str(uuid.uuid4())
+    try:
+        open(SESSION_FILE, "w").write(sid)
+    except OSError:
+        pass
+    return sid
+
+
+sid = load_session() or new_session()
 scope = None            # folder id when /use is set
 scope_name = "all folders"
 folders = []
 debug = False
+model_pref = None       # None = server default
 
 
 def get_folders():
@@ -72,11 +103,39 @@ def wait_until_ready(fid):
 
 
 def command(line):
-    global scope, scope_name
+    global scope, scope_name, debug, sid, model_pref
     cmd, _, arg = line.partition(" ")
     arg = arg.strip().strip('"')
     if cmd == "/help":
-        print(__doc__)
+        print(HELP)
+    elif cmd == "/newchat":
+        sid = new_session()
+        print("  new conversation started (I still remember you)")
+    elif cmd == "/model":
+        if arg in ("auto", "main", "strong"):
+            model_pref = None if arg == "auto" else arg
+            print(f"  normal chat model: {arg}")
+        else:
+            print("  use: /model auto | main | strong")
+    elif cmd == "/memory":
+        facts = httpx.get(f"{BASE}/memory").json()["facts"]
+        if not facts:
+            print("  I don't remember anything about you yet. Try: my name is ...")
+        for f in facts:
+            print(f"   {f['id']:>3}. {f['text']}")
+    elif cmd == "/remember":
+        r = httpx.post(f"{BASE}/memory", json={"text": arg})
+        print("  saved" if r.status_code == 200 else "  " + r.json().get("detail", "could not save"))
+    elif cmd == "/forget":
+        r = httpx.delete(f"{BASE}/memory/{arg}")
+        print("  forgotten" if r.status_code == 200 else "  no memory with that number (see /memory)")
+    elif cmd == "/outputs":
+        d = httpx.get(f"{BASE}/outputs").json()
+        print(f"  folder: {d['folder']}")
+        for f in d["files"][:30]:
+            print(f"   {f['size']:>9} bytes  {f['name']}")
+        if not d["files"]:
+            print("  (nothing made yet)")
     elif cmd == "/folders":
         show_folders()
     elif cmd == "/browse":
@@ -134,7 +193,6 @@ def command(line):
         for s in d["slides"]:
             print(f"  {'Q' if s['question'] else ' '} [{s['source'].split(', ', 1)[-1]}] {s['text'][:110]}")
     elif cmd == "/debug":
-        global debug
         debug = not debug
         print(f"  debug {'ON: you will see exactly what the model receives' if debug else 'off'}")
     elif cmd == "/rescan":
@@ -146,7 +204,7 @@ def command(line):
 
 
 def ask(text):
-    body = {"session_id": sid, "text": text, "folder_id": scope, "debug": debug}
+    body = {"session_id": sid, "text": text, "folder_id": scope, "debug": debug, "model": model_pref}
     with httpx.stream("POST", f"{BASE}/chat", json=body, timeout=None) as r:
         print("Bot: ", end="", flush=True)
         for line in r.iter_lines():
@@ -159,7 +217,10 @@ def ask(text):
                 print("\n[error]", d["error"])
             if d.get("done") and "stats" in d:
                 s = d["stats"]
-                print(f"\n   {s['ttft']}s to first token | {s['tps']} tok/s | {s['ram_mb']} MB")
+                if s["tokens"]:
+                    print(f"\n   {s['ttft']}s to first token | {s['tps']} tok/s | {s['ram_mb']} MB")
+                else:
+                    print()
                 if d.get("focus"):
                     model = "" if d.get("solver") is None else f"  [{'stronger model' if d['solver'] else 'main model'}]"
                     print(f"   talking about: {d['focus']}  (mode: {d.get('mode')}){model}")
@@ -167,15 +228,30 @@ def ask(text):
                     print(f"   from: {m['source']}  (distance {m['dist']})")
                 if d.get("prompt"):
                     print("   ---------- what the model received ----------")
-                    print("\n".join("   " + ln for ln in d["prompt"][:2500].splitlines()))
+                    print("\n".join("   " + ln for ln in d["prompt"][:3000].splitlines()))
                     print("   ----------------------------------------------")
 
 
-print(httpx.get(f"{BASE}/health").json())
-print("Type /help for commands. Ctrl+C to quit.")
-show_folders()
-while True:
-    text = input(f"\n[{scope_name}] You: ").strip()
-    if not text:
-        continue
-    command(text) if text.startswith("/") else ask(text)
+def main():
+    try:
+        print(httpx.get(f"{BASE}/health").json())
+    except Exception:
+        print("Cannot reach the backend on port 8000. Start it first (uvicorn main:app ...).")
+        return
+    print("Type /help for commands. Ctrl+C to quit.")
+    show_folders()
+    while True:
+        try:
+            text = input(f"\n[{scope_name}] You: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if not text:
+            continue
+        try:
+            command(text) if text.startswith("/") else ask(text)
+        except httpx.HTTPError as e:
+            print(f"\n[connection problem] {e}")
+
+
+main()

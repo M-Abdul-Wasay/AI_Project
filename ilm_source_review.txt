@@ -1,0 +1,1487 @@
+
+
+========== README.md ==========
+
+
+
+========== backend\llm.py ==========
+
+"""
+Talks to llama-server.exe (llama.cpp), which runs the GGUF model on the CPU.
+  - MAIN model (port 8080): your fine-tuned persona, used for normal chat.
+  - SOLVER model (port 8081, optional): a stronger plain model for explaining files and solving questions.
+    If it is not running, everything silently falls back to the main model.
+"""
+import json
+import os
+import time
+
+import httpx
+
+LLAMA_BASE = os.environ.get("LLAMA_URL", "http://127.0.0.1:8080")
+SOLVER_BASE = os.environ.get("SOLVER_URL", "http://127.0.0.1:8081")
+_solver = {"t": 0.0, "up": False}
+
+
+async def _alive(base: str) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=2) as c:
+            return (await c.get(f"{base}/health")).status_code == 200
+    except Exception:
+        return False
+
+
+async def llm_alive() -> bool:
+    return await _alive(LLAMA_BASE)
+
+
+async def solver_alive() -> bool:
+    if time.time() - _solver["t"] > 15:            # cache so we do not ping on every message
+        _solver.update(t=time.time(), up=await _alive(SOLVER_BASE))
+    return _solver["up"]
+
+
+async def stream_reply(messages, max_tokens=256, temperature=0.7, solver=False):
+    """Yields (token_text, ttft_seconds, token_count, elapsed_seconds)."""
+    base = SOLVER_BASE if (solver and await solver_alive()) else LLAMA_BASE
+    start = time.perf_counter()
+    first = None
+    n = 0
+    payload = {
+        "messages": messages,
+        "stream": True,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "top_p": 0.9,
+    }
+    async with httpx.AsyncClient(timeout=None) as client:
+        async with client.stream("POST", f"{base}/v1/chat/completions", json=payload) as r:
+            r.raise_for_status()
+            async for line in r.aiter_lines():
+                if not line.startswith("data: "):
+                    continue
+                data = line[6:].strip()
+                if data == "[DONE]":
+                    break
+                chunk = json.loads(data)
+                if not chunk.get("choices"):
+                    continue
+                piece = chunk["choices"][0].get("delta", {}).get("content")
+                if not piece:
+                    continue
+                now = time.perf_counter() - start
+                if first is None:
+                    first = now
+                n += 1
+                yield piece, first, n, now
+
+
+
+========== backend\rag.py ==========
+
+"""
+RAG = how the assistant 'learns' from your slides without retraining.
+PPTX/PDF/DOCX/TXT/MD -> chunks -> embeddings (small CPU model) -> ChromaDB -> top matches go in the prompt.
+
+- Every chunk remembers which lecture folder it came from, so chat can be limited to ONE folder.
+- Uploaded files and taught notes have no folder: they are visible from every folder.
+- Heavy imports are lazy; the embedding model only loads when something is ingested or searched
+  against a non-empty library.
+- Thread-safe: the background indexer and chat requests can use this at the same time.
+"""
+import hashlib
+import os
+import re
+import threading
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+KB_PATH = os.path.join(BASE, "kb")
+COLLECTION = "lectures"
+QUERY_PREFIX = "Represent this sentence for searching relevant passages: "  # recommended for bge models
+
+STATS = {}          # abspath -> {"units": slides/pages, "empty": how many had no readable text}
+_emb = None
+_col = None
+_lock = threading.RLock()        # guards ChromaDB calls
+_load_lock = threading.Lock()    # guards one-time model/collection loading
+
+
+def _collection():
+    global _col
+    with _load_lock:
+        if _col is None:
+            import chromadb
+
+            _col = chromadb.PersistentClient(path=KB_PATH).get_or_create_collection(
+                COLLECTION, metadata={"hnsw:space": "cosine"}
+            )
+        return _col
+
+
+def _embedder():
+    global _emb
+    with _load_lock:
+        if _emb is None:
+            from sentence_transformers import SentenceTransformer
+
+            _emb = SentenceTransformer("BAAI/bge-small-en-v1.5", device="cpu")
+            try:  # leave most CPU cores to the language model
+                import torch
+
+                torch.set_num_threads(int(os.environ.get("EMBED_THREADS", "2")))
+            except Exception:
+                pass
+        return _emb
+
+
+def _slide_texts(shapes):
+    """Text from text boxes, TABLES and (nested) GROUPS of shapes."""
+    for sh in shapes:
+        try:
+            if sh.shape_type == 6:                       # group of shapes
+                yield from _slide_texts(sh.shapes)
+                continue
+        except Exception:
+            pass
+        if getattr(sh, "has_text_frame", False) and sh.has_text_frame:
+            yield sh.text_frame.text
+        if getattr(sh, "has_table", False) and sh.has_table:
+            for row in sh.table.rows:
+                yield " | ".join(c.text.strip() for c in row.cells)
+
+
+def _extract(path):
+    """Yields (location, text)."""
+    low = path.lower()
+    if low.endswith(".pptx"):
+        from pptx import Presentation
+
+        for i, slide in enumerate(Presentation(path).slides, 1):
+            parts = list(_slide_texts(slide.shapes))
+            try:
+                if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
+                    parts.append(slide.notes_slide.notes_text_frame.text)
+            except Exception:
+                pass                                   # odd notes page: the slide text is still good
+            yield f"slide {i}", "\n".join(p for p in parts if p and p.strip())
+    elif low.endswith(".pdf"):
+        from pypdf import PdfReader
+
+        for i, page in enumerate(PdfReader(path).pages, 1):
+            yield f"page {i}", page.extract_text() or ""
+    elif low.endswith(".docx"):
+        from docx import Document
+
+        yield "document", "\n".join(p.text for p in Document(path).paragraphs)
+    else:
+        yield "text", open(path, encoding="utf-8", errors="ignore").read()
+
+
+def _chunk(text, size=180, overlap=30):
+    words = text.split()
+    if not words:
+        return []
+    step = size - overlap
+    return [" ".join(words[i:i + size]) for i in range(0, len(words), step)]
+
+
+def ingest(path, name, folder_id="", max_chunks=None):
+    """(Re)index one file. Old chunks of the same file are replaced. Returns chunk count."""
+    abspath = os.path.abspath(path)
+    docs, metas, ids = [], [], []
+    units = empty = 0
+    for loc, text in _extract(path):
+        units += 1
+        pieces = _chunk(text)
+        empty += 0 if pieces else 1
+        for c in pieces:
+            docs.append(c)
+            metas.append({"source": f"{name}, {loc}", "path": abspath, "folder": folder_id or "", "idx": len(docs) - 1})
+            ids.append(hashlib.md5(f"{abspath}{loc}{c}".encode()).hexdigest())
+    STATS[abspath] = {"units": units, "empty": empty}
+    if max_chunks:
+        docs, metas, ids = docs[:max_chunks], metas[:max_chunks], ids[:max_chunks]
+
+    vecs = []
+    if docs:  # heavy part runs OUTSIDE the lock so chat search is never blocked by it
+        vecs = _embedder().encode(
+            docs, normalize_embeddings=True, batch_size=16, show_progress_bar=False
+        ).tolist()
+
+    with _lock:
+        col = _collection()
+        col.delete(where={"path": abspath})       # drop stale chunks of an older version
+        if docs:
+            col.upsert(ids=ids, documents=docs, metadatas=metas, embeddings=vecs)
+    return len(docs)
+
+
+def remove(path):
+    """Forget a file (deleted from disk)."""
+    with _lock:
+        _collection().delete(where={"path": os.path.abspath(path)})
+
+
+def remove_folder(folder_id):
+    """Forget everything learned from one lecture folder."""
+    with _lock:
+        _collection().delete(where={"folder": folder_id})
+
+
+def search(query, k=3, max_dist=0.55, folder_id=None, path=None):
+    """
+    Returns [{"text", "source", "dist"}], best first, duplicates removed.
+    path=...       -> only that one file
+    folder_id=...  -> only that lecture folder (+ uploaded files and notes)
+    neither        -> everything
+    Empty library -> returns instantly, no model load.
+    """
+    with _lock:
+        col = _collection()
+        if col.count() == 0:
+            return []
+    vec = _embedder().encode(
+        [QUERY_PREFIX + query], normalize_embeddings=True, show_progress_bar=False
+    ).tolist()
+    where = None
+    if path:
+        where = {"path": os.path.abspath(path)}
+    elif folder_id:
+        where = {"$or": [{"folder": folder_id}, {"folder": ""}]}
+    with _lock:
+        r = col.query(query_embeddings=vec, n_results=k * 2, where=where)
+    out, seen = [], set()
+    for d, m, dist in zip(r["documents"][0], r["metadatas"][0], r["distances"][0]):
+        if dist >= max_dist or d in seen:      # drop weak matches and identical copies of a file
+            continue
+        seen.add(d)
+        out.append({"text": d, "source": m["source"], "dist": round(dist, 3)})
+        if len(out) == k:
+            break
+    return out
+
+
+def _position(meta):
+    m = re.search(r"(?:slide|page)\s+(\d+)", meta.get("source", ""))
+    return (int(m.group(1)) if m else 0, meta.get("idx", 0))
+
+
+def file_chunks(path):
+    """Every chunk of one file, in slide/page order, full text."""
+    with _lock:
+        r = _collection().get(where={"path": os.path.abspath(path)}, include=["documents", "metadatas"])
+    items = sorted(zip(r["documents"], r["metadatas"]), key=lambda x: _position(x[1]))
+    return [{"source": m["source"], "text": d} for d, m in items]
+
+
+def file_outline(path, max_items=12, words=28):
+    """
+    A short table of contents for one file: the opening words of its slides/pages, in order.
+    Used when you ask 'what is in this file?'. Long files are sampled evenly (first and last kept).
+    """
+    with _lock:
+        r = _collection().get(where={"path": os.path.abspath(path)}, include=["documents", "metadatas"])
+    items = sorted(zip(r["documents"], r["metadatas"]), key=lambda x: _position(x[1]))
+    if len(items) > max_items:
+        step = (len(items) - 1) / (max_items - 1)
+        items = [items[round(i * step)] for i in range(max_items)]
+    return [{"source": m["source"], "text": " ".join(d.split()[:words])} for d, m in items]
+
+
+
+========== backend\indexer.py ==========
+
+"""
+Lecture-folder library.
+
+You register folders (your lecture folders, Downloads, an Obsidian vault...). For each folder the
+indexer learns every .pptx/.pdf/.docx/.txt/.md inside it and keeps it up to date:
+  - new or edited files are re-indexed, deleted files are forgotten, unchanged files are skipped;
+  - one folder is indexed at a time, in a background thread, so chat stays usable;
+  - progress is exposed per folder (queued / indexing 3 of 12 / ready) for the app to display.
+
+Settings live in backend/library_settings.json (created on first run).
+Folders can only be added from inside "allowed_roots" (default: your home folder).
+"""
+import hashlib
+import json
+import os
+import queue
+import re
+import sqlite3
+import threading
+import time
+
+import rag
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+CFG_PATH = os.path.join(BASE, "library_settings.json")
+DB_PATH = os.path.join(BASE, "library.db")
+
+DEFAULT_CFG = {
+    "allowed_roots": ["~"],
+    "extensions": [".pptx", ".pdf", ".docx", ".txt", ".md"],
+    "interval_seconds": 300,
+    "max_depth": 6,
+    "max_file_mb": 50,
+    "max_chunks_per_file": 400,
+    "min_age_seconds": 5,
+    "skip_dirs": ["node_modules", ".git", ".venv", "venv", "__pycache__", "site-packages"],
+    "skip_name_words": ["cnic", "passport", "payslip", "salary", "challan", "nadra", "bank statement"],
+}
+
+# Bump this whenever the way files are READ improves: every file is then re-learned once automatically.
+EXTRACTOR_VERSION = "2"
+
+STOP = threading.Event()
+PROGRESS = {}                     # folder_id -> live status dict
+_cancel = set()                   # folder ids removed while a scan was running
+_q = queue.Queue()
+_queued = set()
+_q_lock = threading.Lock()
+_db_lock = threading.Lock()
+_db = None
+_worker = None
+
+
+# ---------------------------------------------------------------- settings / db
+def load_cfg():
+    cfg = dict(DEFAULT_CFG)
+    if os.path.exists(CFG_PATH):
+        try:
+            with open(CFG_PATH, encoding="utf-8") as f:
+                cfg.update(json.load(f))
+        except Exception as e:
+            print(f"[indexer] could not read library_settings.json, using defaults: {e}")
+    else:
+        with open(CFG_PATH, "w", encoding="utf-8") as f:
+            json.dump(DEFAULT_CFG, f, indent=2)
+    return cfg
+
+
+def _conn():
+    global _db
+    if _db is None:
+        _db = sqlite3.connect(DB_PATH, check_same_thread=False)
+        _db.execute("CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY, path TEXT UNIQUE, name TEXT, added_at REAL)")
+        _db.execute(
+            "CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, folder_id TEXT, mtime REAL, size INTEGER, "
+            "chunks INTEGER, status TEXT, note TEXT, indexed_at REAL)"
+        )
+        _db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
+        _db.commit()
+    return _db
+
+
+# ---------------------------------------------------------------- paths
+def _real(p):
+    return os.path.realpath(os.path.expanduser(p))
+
+
+def _n(p):
+    return os.path.normcase(_real(p))
+
+
+def _within(child, parent):
+    c, p = _n(child), _n(parent)
+    try:
+        return os.path.commonpath([c, p]) == p
+    except ValueError:                      # different drives on Windows
+        return False
+
+
+def _roots(cfg):
+    return [_real(r) for r in cfg["allowed_roots"]]
+
+
+def _safe(path, cfg):
+    """Resolve a user-supplied path and make sure it is inside an allowed root."""
+    p = _real(path)
+    if not any(_within(p, r) for r in _roots(cfg)):
+        raise ValueError(
+            "That folder is outside the allowed locations. To allow it, add its drive or parent folder "
+            f'to "allowed_roots" in {os.path.basename(CFG_PATH)} (for example "D:/") and try again.'
+        )
+    return p
+
+
+def _candidates(root, cfg):
+    exts = {e.lower() for e in cfg["extensions"]}
+    skip_dirs = {d.lower() for d in cfg["skip_dirs"]}
+    words = [w.lower() for w in cfg["skip_name_words"]]
+    max_bytes = cfg["max_file_mb"] * 1024 * 1024
+    base_depth = root.rstrip(os.sep).count(os.sep)
+    for dirpath, dirnames, filenames in os.walk(root):
+        depth = dirpath.rstrip(os.sep).count(os.sep) - base_depth
+        if depth >= cfg["max_depth"]:
+            dirnames[:] = []
+        else:
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d.lower() not in skip_dirs)
+        for fn in sorted(filenames):
+            if fn.startswith(("~$", ".")):
+                continue
+            low = fn.lower()
+            if os.path.splitext(low)[1] not in exts:
+                continue
+            if any(w in re.sub(r"[_\-.]+", " ", low) for w in words):
+                continue
+            p = os.path.join(dirpath, fn)
+            try:
+                if os.path.getsize(p) > max_bytes:
+                    continue
+            except OSError:
+                continue
+            yield p
+
+
+def browse(path=""):
+    """List sub-folders so the app can offer a folder picker (works from any device)."""
+    cfg = load_cfg()
+    roots = _roots(cfg)
+    if not path:
+        items = [{"name": r, "path": r} for r in roots]
+        home = os.path.expanduser("~")
+        for sub in ("Downloads", "Documents", "Desktop"):
+            p = os.path.join(home, sub)
+            if os.path.isdir(p) and any(_within(p, r) for r in roots):
+                items.append({"name": sub, "path": p})
+        return {"path": "", "parent": None, "docs": 0, "dirs": items}
+
+    p = _safe(path, cfg)
+    if not os.path.isdir(p):
+        raise ValueError("Not a folder.")
+    skip = {d.lower() for d in cfg["skip_dirs"]}
+    exts = {e.lower() for e in cfg["extensions"]}
+    dirs, docs = [], 0
+    try:
+        for e in sorted(os.scandir(p), key=lambda e: e.name.lower()):
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    if not e.name.startswith(".") and e.name.lower() not in skip and len(dirs) < 300:
+                        dirs.append({"name": e.name, "path": e.path})
+                elif os.path.splitext(e.name.lower())[1] in exts:
+                    docs += 1
+            except OSError:
+                continue
+    except PermissionError:
+        raise ValueError("No permission to open that folder.")
+    parent = os.path.dirname(p)
+    parent = parent if parent != p and any(_within(parent, r) for r in roots) else None
+    return {"path": p, "parent": parent, "docs": docs, "dirs": dirs}
+
+
+# ---------------------------------------------------------------- folders
+def _row(folder_id):
+    with _db_lock:
+        return _conn().execute("SELECT id, path, name FROM folders WHERE id=?", (folder_id,)).fetchone()
+
+
+def add_folder(path, name=None):
+    cfg = load_cfg()
+    p = _safe(path, cfg)
+    if not os.path.isdir(p):
+        raise ValueError("That path is not a folder.")
+    with _db_lock:
+        existing = _conn().execute("SELECT id, path, name FROM folders").fetchall()
+    for _id, fpath, fname in existing:
+        if _n(fpath) == _n(p):
+            raise ValueError(f'"{fname}" is already added.')
+        if _within(p, fpath):
+            raise ValueError(f'That folder is already covered by "{fname}".')
+        if _within(fpath, p):
+            raise ValueError(f'That folder contains "{fname}". Remove "{fname}" first, then add the bigger folder.')
+    folder_id = hashlib.md5(_n(p).encode()).hexdigest()[:10]
+    name = (name or os.path.basename(p.rstrip(os.sep)) or p).strip()
+    with _db_lock:
+        c = _conn()
+        c.execute("INSERT INTO folders VALUES (?,?,?,?)", (folder_id, p, name, time.time()))
+        c.commit()
+    _cancel.discard(folder_id)
+    enqueue(folder_id)
+    return _folder_dict(folder_id)
+
+
+def remove_folder(folder_id):
+    if not _row(folder_id):
+        raise KeyError(folder_id)
+    _cancel.add(folder_id)
+    with _db_lock:
+        c = _conn()
+        c.execute("DELETE FROM files WHERE folder_id=?", (folder_id,))
+        c.execute("DELETE FROM folders WHERE id=?", (folder_id,))
+        c.commit()
+    PROGRESS.pop(folder_id, None)
+    rag.remove_folder(folder_id)
+
+
+def _folder_dict(folder_id):
+    r = _row(folder_id)
+    if not r:
+        return None
+    with _db_lock:
+        c = _conn()
+        files, chunks = c.execute(
+            "SELECT COUNT(*), COALESCE(SUM(chunks),0) FROM files WHERE folder_id=? AND status='ok'", (folder_id,)
+        ).fetchone()
+        errors = c.execute(
+            "SELECT COUNT(*) FROM files WHERE folder_id=? AND status='error'", (folder_id,)
+        ).fetchone()[0]
+    p = PROGRESS.get(folder_id, {})
+    return {
+        "id": r[0], "path": r[1], "name": r[2],
+        "files": files, "chunks": chunks, "errors": errors,
+        "state": p.get("state", "idle"),
+        "total": p.get("total", 0), "done": p.get("done", 0), "current": p.get("current"),
+        "last_scan": p.get("last_scan"), "last_result": p.get("last_result"), "error": p.get("error"),
+    }
+
+
+def file_status(folder_id=None):
+    """Every file with how many chunks were learned, worst first (0 chunks = nothing readable)."""
+    q = "SELECT path, chunks, status, note FROM files"
+    args = ()
+    if folder_id:
+        q += " WHERE folder_id=?"
+        args = (folder_id,)
+    q += " ORDER BY chunks ASC, path"
+    with _db_lock:
+        rows = _conn().execute(q, args).fetchall()
+    return [{"file": os.path.basename(p), "chunks": n, "status": s, "note": note or ""} for p, n, s, note in rows]
+
+
+def list_files(folder_id=None):
+    """[(path, file name)] of every file that was learned successfully (for matching names in chat)."""
+    q = "SELECT path FROM files WHERE status='ok'"
+    args = ()
+    if folder_id:
+        q += " AND folder_id=?"
+        args = (folder_id,)
+    with _db_lock:
+        rows = _conn().execute(q, args).fetchall()
+    return [(r[0], os.path.basename(r[0])) for r in rows]
+
+
+def list_folders():
+    with _db_lock:
+        ids = [r[0] for r in _conn().execute("SELECT id FROM folders ORDER BY added_at").fetchall()]
+    return [d for d in (_folder_dict(i) for i in ids) if d]
+
+
+# ---------------------------------------------------------------- scanning
+def scan_folder(folder_id):
+    row = _row(folder_id)
+    if not row:
+        return
+    _, root, _name = row
+    cfg = load_cfg()
+    prog = PROGRESS.setdefault(folder_id, {})
+    if not os.path.isdir(root):
+        prog.update(state="error", error="Folder not found (moved or drive not connected?)", current=None)
+        return
+    prog.update(state="indexing", total=0, done=0, current=None, error=None)
+    paths = list(_candidates(root, cfg))
+    prog["total"] = len(paths)
+    result = {"new": 0, "updated": 0, "removed": 0, "errors": 0, "chunks": 0}
+    deferred = 0
+
+    for path in paths:
+        if STOP.is_set() or folder_id in _cancel:
+            return
+        prog["done"] += 1
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        with _db_lock:
+            old = _conn().execute("SELECT mtime, size FROM files WHERE path=?", (path,)).fetchone()
+        if old and old[0] == st.st_mtime and old[1] == st.st_size:
+            continue                                      # unchanged
+        if time.time() - st.st_mtime < cfg["min_age_seconds"]:
+            deferred += 1                                 # probably still being copied/downloaded
+            continue
+        prog["current"] = os.path.basename(path)
+        status, note, n = "ok", "", 0
+        try:
+            n = rag.ingest(path, os.path.basename(path), folder_id=folder_id,
+                           max_chunks=cfg["max_chunks_per_file"])
+        except Exception as e:
+            status, note = "error", str(e)[:200]
+        else:
+            s = getattr(rag, "STATS", {}).get(os.path.abspath(path))
+            if s and s["empty"]:
+                note = f'{s["empty"]} of {s["units"]} slides/pages had no readable text (pictures only?)'
+        if folder_id in _cancel:
+            return
+        with _db_lock:
+            c = _conn()
+            c.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?,?,?)",
+                      (path, folder_id, st.st_mtime, st.st_size, n, status, note, time.time()))
+            c.commit()
+        if status == "error":
+            result["errors"] += 1
+        else:
+            result["updated" if old else "new"] += 1
+            result["chunks"] += n
+
+    with _db_lock:                                        # forget files deleted from disk
+        known = [r[0] for r in _conn().execute("SELECT path FROM files WHERE folder_id=?", (folder_id,)).fetchall()]
+    for p in known:
+        if not os.path.exists(p):
+            try:
+                rag.remove(p)
+            except Exception as e:
+                print(f"[indexer] remove failed for {p}: {e}")
+            with _db_lock:
+                c = _conn()
+                c.execute("DELETE FROM files WHERE path=?", (p,))
+                c.commit()
+            result["removed"] += 1
+    prog.update(state="ready", current=None, last_scan=time.time(), last_result=result, error=None)
+    if deferred:                                          # look again once those files have settled
+        timer = threading.Timer(cfg["min_age_seconds"] + 2, enqueue, args=(folder_id,))
+        timer.daemon = True
+        timer.start()
+
+
+def enqueue(folder_id):
+    if not _row(folder_id):                               # folder was removed in the meantime
+        return False
+    with _q_lock:
+        if folder_id in _queued:
+            return False
+        _queued.add(folder_id)
+    PROGRESS.setdefault(folder_id, {}).update(state="queued", error=None)
+    _q.put(folder_id)
+    return True
+
+
+def force_rescan(folder_id=None):
+    """Re-read every file again, even unchanged ones. Returns how many folders were queued."""
+    with _db_lock:
+        c = _conn()
+        if folder_id:
+            c.execute("DELETE FROM files WHERE folder_id=?", (folder_id,))
+        else:
+            c.execute("DELETE FROM files")
+        c.commit()
+    return int(enqueue(folder_id)) if folder_id else enqueue_all()
+
+
+def enqueue_all():
+    return sum(1 for f in list_folders() if enqueue(f["id"]))
+
+
+def _work():
+    while not STOP.is_set():
+        try:
+            fid = _q.get(timeout=1)
+        except queue.Empty:
+            continue
+        with _q_lock:
+            _queued.discard(fid)
+        try:
+            scan_folder(fid)
+        except Exception as e:
+            PROGRESS.setdefault(fid, {}).update(state="error", error=str(e)[:200], current=None)
+            print(f"[indexer] scan of {fid} failed: {e}")
+
+
+def start_worker():
+    """Start the background thread once; seed Downloads on the very first run."""
+    global _worker
+    if _worker is not None:
+        return
+    with _db_lock:
+        c = _conn()
+        seeded = c.execute("SELECT value FROM meta WHERE key='seeded'").fetchone()
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('seeded','1')")
+        c.commit()
+    with _db_lock:
+        c = _conn()
+        ver = c.execute("SELECT value FROM meta WHERE key='extractor'").fetchone()
+        if not ver or ver[0] != EXTRACTOR_VERSION:
+            c.execute("DELETE FROM files")               # forget "already learned" so files get re-read
+            c.execute("INSERT OR REPLACE INTO meta VALUES ('extractor', ?)", (EXTRACTOR_VERSION,))
+            c.commit()
+            if ver:
+                print("[indexer] file reader improved - re-learning every file once")
+    if not seeded:
+        dl = os.path.join(os.path.expanduser("~"), "Downloads")
+        if os.path.isdir(dl):
+            try:
+                add_folder(dl, "Downloads")
+            except ValueError as e:
+                print(f"[indexer] could not add Downloads: {e}")
+    _worker = threading.Thread(target=_work, daemon=True, name="indexer")
+    _worker.start()
+    enqueue_all()
+
+
+
+========== backend\chat_logic.py ==========
+
+"""
+Small, testable helpers that make chat understand what you mean:
+  - did you mention one of your files by name?  ("16. Joint Distributions.pptx", "the joint distributions slides")
+  - are you asking for an overview of a file?   ("what is in this", "summarize", "check it out")
+  - is this a short follow-up that only makes sense with the previous message?  ("explain this slide")
+"""
+import difflib
+import os
+import re
+
+OVERVIEW = re.compile(
+    r"\b("
+    r"summar\w*|overview|outline|"
+    r"what(?:'s|\s+is|\s+are|\s+does)?\s+(?:in|inside|covered|contained)\b|"
+    r"what\s+(?:does|do)\s+(?:it|this|that|these)\s+(?:cover|contain|say|talk)|"
+    r"explain\s+(?:me\s+)?(?:this|these|the|that)\s+(?:\w+\s+)?(?:slides?|file|lecture|deck|ppt|pptx|presentation|pdf|notes)|"
+    r"go\s+(?:through|over)|walk\s+me\s+through|"
+    r"check\s+(?:it|this|that)\s+out|take\s+a\s+look|look\s+(?:at|into)\s+(?:it|this|that)|"
+    r"tell\s+me\s+about\s+(?:this|these|the)\s+(?:slides?|file|lecture|deck|pdf)"
+    r")",
+    re.I,
+)
+DEICTIC = re.compile(r"\b(this|these|that|those|it|the slides?|the file|the lecture|the deck|the ppt)\b", re.I)
+FILE_WORDS = re.compile(r"\b(file|files|slides?|lecture|deck|ppt|pptx|pdf|docx|notes|presentation)\b", re.I)
+HAS_EXT = re.compile(r"\.(pptx|pdf|docx|txt|md)\b", re.I)
+
+STOP = {
+    "the", "a", "an", "of", "and", "in", "on", "pptx", "pdf", "docx", "txt", "md", "file", "files", "slide",
+    "slides", "lecture", "explain", "summarize", "summary", "check", "out", "please", "what", "is", "this",
+    "can", "you", "u", "me", "my", "download", "downloads", "folder", "about", "tell", "to", "from", "for",
+    "it", "with", "that", "these", "those", "are", "so", "i", "want", "need", "give", "show", "look", "at",
+}
+
+
+def tokens(s):
+    out = set()
+    for w in re.findall(r"[a-z]+|[0-9]+", s.lower()):   # "lecture5" -> "lecture", "5"
+        if w in STOP:
+            continue
+        if len(w) > 3 and w.endswith("s"):
+            w = w[:-1]
+        out.add(w)
+    return out
+
+
+WALK = re.compile(
+    r"\b(everything|all\s+(?:of\s+)?(?:the\s+)?(?:things|examples?|slides|topics|concepts|content|questions|stuff)|"
+    r"whole|entire|full|slide\s+by\s+slide|walk\s+me\s+through|go\s+(?:through|over)|teach\s+me|"
+    r"in\s+detail|detailed)\b",
+    re.I,
+)
+
+
+SOLVE = re.compile(
+    r"\b(solve[ds]?|solving|solutions?|work(?:ed)?\s+out|answers?\s+(?:to|of|for)|"
+    r"(?:the|all|these|those|every|each)\s+(?:\w+\s+)?(?:questions?|problems?|exercises?|examples?))\b",
+    re.I,
+)
+Q_WORDS = re.compile(
+    r"\b(find|calculate|compute|determine|evaluate|solve|show\s+that|prove|how\s+many|"
+    r"what\s+is\s+the\s+(?:probability|value|expected|variance|mean)|derive|simplify|trace|write\s+a\s+program)\b",
+    re.I,
+)
+Q_TAG = re.compile(r"\b(question|exercise|problem|practice|quiz|homework|assignment|example)\b|\bq\s*\d+\b", re.I)
+
+
+def _close(a, b):
+    """Same word, allowing small typos ('join' ~ 'joint', 'distrubtion' ~ 'distribution')."""
+    return a == b or (len(a) > 3 and len(b) > 3 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8)
+
+
+def match_files(query, files, limit=3):
+    """
+    files = [(path, file name)]. Returns the best matching paths for a file mentioned in `query`.
+    If you spell out an extension or say 'file/slides/lecture', a partial name is enough (60% of its words).
+    Otherwise the whole multi-word name has to appear, so 'what is a network' never grabs Networks.docx.
+    """
+    q = tokens(query)
+    explicit = bool(HAS_EXT.search(query) or FILE_WORDS.search(query))
+    scored = []
+    for path, name in files:
+        f = tokens(os.path.splitext(name)[0])
+        common = {ft for ft in f if any(_close(qt, ft) for qt in q)}
+        if not f or not common or all(t.isdigit() for t in common):
+            continue
+        score = len(common) / len(f)
+        if score >= 0.6 if explicit else (score == 1.0 and len(f) >= 2):
+            scored.append((score, path))
+    scored.sort(key=lambda x: -x[0])
+    if not scored:
+        return []
+    best = scored[0][0]
+    return [p for s, p in scored if s == best][:limit]
+
+
+def is_overview(text):
+    return bool(OVERVIEW.search(text))
+
+
+def is_solve(text):
+    """'solve the questions / all the examples / answers to the problems'"""
+    return bool(SOLVE.search(text))
+
+
+def looks_like_question(text):
+    """Is this slide/page a practice question or worked example (rather than a definition)?"""
+    t = text.strip()
+    if "?" in t and len(t.split()) >= 6:
+        return True
+    return bool(Q_WORDS.search(t) and (Q_TAG.search(t) or re.search(r"\d", t)))
+
+
+def is_walkthrough(text):
+    """'explain everything / all the examples / slide by slide' -> go through the whole file in order."""
+    return bool(WALK.search(text))
+
+
+def is_followup(text):
+    return len(text.split()) <= 12 and bool(DEICTIC.search(text))
+
+
+
+========== backend\memory.py ==========
+
+"""Conversation memory: last N turns per session, stored in SQLite (survives restarts)."""
+import os
+import sqlite3
+
+DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory.db")
+db = sqlite3.connect(DB_PATH, check_same_thread=False)
+db.execute("CREATE TABLE IF NOT EXISTS turns(sid TEXT, role TEXT, content TEXT)")
+db.commit()
+
+
+def get_context(sid: str, n_turns: int = 6):
+    """Last n_turns user+assistant pairs, oldest first. Kept small: context = latency."""
+    rows = db.execute(
+        "SELECT role, content FROM turns WHERE sid=? ORDER BY rowid DESC LIMIT ?",
+        (sid, n_turns * 2),
+    ).fetchall()
+    return [{"role": r, "content": c} for r, c in reversed(rows)]
+
+
+def save_turn(sid: str, user: str, bot: str):
+    db.executemany(
+        "INSERT INTO turns VALUES (?,?,?)",
+        [(sid, "user", user), (sid, "assistant", bot)],
+    )
+    db.commit()
+
+
+def reset(sid: str):
+    db.execute("DELETE FROM turns WHERE sid=?", (sid,))
+    db.commit()
+
+
+
+========== backend\persona_prompt.py ==========
+
+# Single source of truth for the persona's system prompt.
+# Used by data/build_dataset.py (training) AND backend/main.py (inference),
+# so the model sees the exact same instructions in both places.
+# Keep it SHORT: every token here is paid for on every request (latency!).
+
+SYSTEM_PROMPT = (
+    "You are Sparky, a witty AI assistant running offline on a laptop CPU. "
+    "Answer the question correctly first, then add one short, dry joke. "
+    "Keep replies to 1-4 sentences. "
+    "If Notes are provided, answer only from them and cite the source in square brackets; "
+    "if the notes do not contain the answer, say so. "
+    "Be kind and skip the jokes for serious or sensitive topics. "
+    "Never claim internet access or current knowledge."
+)
+
+
+# Used when explaining a whole file / lecture (clear and correct matters more than jokes here).
+TUTOR_PROMPT = (
+    "You are a patient tutor. Explain the lecture notes you are given clearly and correctly, in simple words. "
+    "Use only the notes: do not invent facts or formulas. "
+    "If the notes contain an example or a worked solution, explain it step by step. "
+    "Keep each explanation to 2-4 sentences."
+)
+
+
+# Used to answer the practice questions found in a lecture file.
+SOLVER_PROMPT = (
+    "You are a careful math and computer-science tutor. Solve the question step by step using the formulas "
+    "and definitions in the notes. Put each calculation on its own line and double-check the arithmetic. "
+    "If the notes already show the solution, explain it step by step instead. "
+    "If something needed is missing from the notes, say what is missing. "
+    "Finish with a line that starts with 'Answer:'."
+)
+
+
+
+========== backend\main.py ==========
+
+"""
+FastAPI backend. Run from the backend folder:
+    uvicorn main:app --host 127.0.0.1 --port 8000
+
+Needs llama-server.exe running first (see run_llm.ps1).
+Set AUTO_INDEX=0 to turn the background folder scanner off.
+"""
+import asyncio
+import json
+import os
+import re
+import shutil
+import time
+from contextlib import asynccontextmanager
+from typing import Optional
+
+import httpx
+import psutil
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+import chat_logic
+from llm import llm_alive, solver_alive, stream_reply
+from memory import get_context, reset, save_turn
+from persona_prompt import SOLVER_PROMPT, SYSTEM_PROMPT, TUTOR_PROMPT
+
+try:
+    import rag
+    import indexer
+except Exception as e:  # missing packages -> chat still works, just without notes
+    rag = None
+    indexer = None
+    print(f"[warn] RAG / indexer disabled: {e}")
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+UPLOADS = os.path.join(BASE, "uploads")
+os.makedirs(UPLOADS, exist_ok=True)
+
+FOCUS = {}               # session_id -> the file you are currently talking about
+
+MAX_DIST_ALL = 0.50      # searching the whole library: be strict
+MAX_DIST_FOLDER = 0.60   # you picked a lecture folder: be more forgiving
+
+
+async def _auto_scan_loop():
+    """Every few minutes, re-check all folders for new / changed / deleted files."""
+    while not indexer.STOP.is_set():
+        await asyncio.sleep(max(60, indexer.load_cfg()["interval_seconds"]))
+        try:
+            indexer.enqueue_all()
+        except Exception as e:
+            print(f"[indexer] auto-scan failed: {e}")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = None
+    if indexer is not None and os.environ.get("AUTO_INDEX", "1") != "0":
+        indexer.start_worker()
+        task = asyncio.create_task(_auto_scan_loop())
+    yield
+    if indexer is not None:
+        indexer.STOP.set()
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="Persona LLM", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+class Msg(BaseModel):
+    session_id: str
+    text: str
+    folder_id: Optional[str] = None      # limit answers to one lecture folder
+    debug: bool = False                  # also return the exact notes the model received
+
+
+class Note(BaseModel):
+    text: str
+
+
+class NewFolder(BaseModel):
+    path: str
+    name: Optional[str] = None
+
+
+def llm_ram_mb() -> int:
+    """RAM used by the model server (this is the number for your 'runs in X GB' claim)."""
+    total = 0
+    for p in psutil.process_iter(["name", "memory_info"]):
+        if (p.info["name"] or "").lower().startswith("llama-server"):
+            total += p.info["memory_info"].rss
+    return round(total / 1e6)
+
+
+def sse(obj) -> str:
+    return f"data: {json.dumps(obj)}\n\n"
+
+
+def _need_indexer():
+    if indexer is None:
+        raise HTTPException(503, "RAG packages not installed")
+
+
+@app.get("/health")
+async def health():
+    return {
+        "backend": True,
+        "llm": await llm_alive(),
+        "solver": await solver_alive(),
+        "rag": rag is not None,
+        "indexing": bool(indexer and any(f["state"] in ("queued", "indexing") for f in indexer.list_folders())),
+    }
+
+
+async def _retrieve(m):
+    """Decide what notes to show the model. Returns (hits, mode, focus)."""
+    if rag is None:
+        return [], "none", None
+    focus = FOCUS.get(m.session_id)
+    files = indexer.list_files(m.folder_id) if indexer else []
+    mentioned = chat_logic.match_files(m.text, files) if files else []
+    if mentioned:                                   # you named a file: remember it for follow-ups
+        focus = {"path": mentioned[0], "name": os.path.basename(mentioned[0])}
+        FOCUS[m.session_id] = focus
+
+    # "explain everything / all the examples" -> go through the whole file, a few slides at a time
+    if focus:
+        walk, solve = chat_logic.is_walkthrough(m.text), chat_logic.is_solve(m.text)
+        if walk or solve:
+            return [], ("walk+solve" if walk and solve else "solve" if solve else "walkthrough"), focus
+
+    # "what is in this file?" / "check it out" -> give the model an outline of the whole file
+    if focus and chat_logic.is_overview(m.text):
+        outline = await asyncio.to_thread(rag.file_outline, focus["path"])
+        if outline:
+            return [{"text": o["text"], "source": o["source"], "dist": 0.0} for o in outline], "outline", focus
+
+    followup = chat_logic.is_followup(m.text)
+    query, path, mode = m.text, None, "search"
+    if focus and (mentioned or followup):           # stay inside the file you are discussing
+        path, mode = focus["path"], "focused"
+    elif followup:                                  # "explain that again": reuse the previous question
+        prev = [x["content"] for x in get_context(m.session_id) if x["role"] == "user"]
+        if prev:
+            query = prev[-1] + " " + m.text
+    max_dist = MAX_DIST_FOLDER if (m.folder_id or path) else MAX_DIST_ALL
+    hits = await asyncio.to_thread(rag.search, query, 3, max_dist, m.folder_id, path)
+    return hits, mode, focus
+
+
+def _group(chunks, per_group=3, word_cap=350, max_groups=24):
+    """Split a file into groups of ~3 slides (fewer if they are long) so each explanation stays focused."""
+    if len(chunks) > per_group * max_groups:
+        per_group = -(-len(chunks) // max_groups)
+    groups, cur, words = [], [], 0
+    for c in chunks:
+        n = len(c["text"].split())
+        if cur and (len(cur) >= per_group or words + n > word_cap):
+            groups.append(cur)
+            cur, words = [], 0
+        cur.append(c)
+        words += n
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def _label(group):
+    nums, kind = [], "Part"
+    for c in group:
+        mm = re.search(r"(slide|page)\s+(\d+)", c["source"])
+        if mm:
+            kind = mm.group(1).capitalize()
+            nums.append(int(mm.group(2)))
+    if not nums:
+        return "Notes"
+    a, b = min(nums), max(nums)
+    return f"{kind} {a}" if a == b else f"{kind}s {a}-{b}"
+
+
+def _question_chunks(chunks, cap=8):
+    """Slides/pages that look like practice questions, each with the next slide if it is the solution."""
+    out = []
+    for i, c in enumerate(chunks):
+        if chat_logic.looks_like_question(c["text"]):
+            nxt = chunks[i + 1] if i + 1 < len(chunks) else None
+            sol = nxt if nxt and re.match(r"\s*(solution|sol\b|ans(wer)?\b)", nxt["text"], re.I) else None
+            out.append((c, sol))
+            if len(out) == cap:
+                break
+    return out
+
+
+async def _file_session(m, focus, walk, solve):
+    """
+    Work through a whole file in order, streamed as one answer:
+      walk  -> explain every few slides
+      solve -> find the practice questions, pull the relevant theory, solve each step by step
+    Uses the stronger "solver" model when it is running, otherwise the main model.
+    """
+    chunks = await asyncio.to_thread(rag.file_chunks, focus["path"])
+    use_solver = await solver_alive()
+    mode = "walk+solve" if (walk and solve) else "solve" if solve else "walkthrough"
+    done = {"done": True, "sources": [focus["name"]], "matches": [], "mode": mode,
+            "focus": focus["name"], "solver": use_solver}
+    if not chunks:
+        yield sse({"token": "I couldn't find any readable text in that file. It may be made of pictures."})
+        yield sse({**done, "stats": {"ttft": 0, "tps": 0, "tokens": 0, "ram_mb": llm_ram_mb()}, "parts": 0})
+        return
+
+    parts = []          # each: {"head", "msgs" (None = header only), "max", "temp"}
+    if walk:
+        for grp in _group(chunks):
+            notes = "\n\n".join(f"[{c['source']}]\n{c['text']}" for c in grp)
+            parts.append({"head": f"== {_label(grp)} ==", "max": 220, "temp": 0.4, "msgs": [
+                {"role": "system", "content": TUTOR_PROMPT},
+                {"role": "user", "content": f"Notes:\n{notes}\n\nQuestion: Explain these slides clearly. "
+                                            "If they contain an example or a worked solution, explain it step by step."}]})
+    if solve:
+        questions = _question_chunks(chunks)
+        if walk:
+            parts.append({"head": "== PRACTICE QUESTIONS ==", "msgs": None})
+        if not questions:
+            parts.append({"head": "I couldn't find any practice questions in that file. "
+                                  "(If they are pictures, I can't read them.)", "msgs": None})
+        for n, (c, sol) in enumerate(questions, 1):
+            theory = await asyncio.to_thread(rag.search, c["text"][:300], 4, 0.95, None, focus["path"])
+            theory = [h for h in theory if h["text"] != c["text"] and h["source"] != c["source"]][:2]
+            notes = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in theory) or "(no other notes found)"
+            user = f"Notes (theory from the same lecture):\n{notes}\n\nQuestion [{c['source']}]:\n{c['text']}\n"
+            if sol:
+                user += f"\nThe next slide [{sol['source']}] shows:\n{' '.join(sol['text'].split()[:150])}\n"
+            user += "\nSolve it step by step."
+            where = c["source"].split(", ", 1)[-1]
+            parts.append({"head": f"== Question {n} ({where}) ==", "max": 450, "temp": 0.2, "msgs": [
+                {"role": "system", "content": SOLVER_PROMPT}, {"role": "user", "content": user}]})
+
+    start, first, ntok, full = time.perf_counter(), None, 0, ""
+    try:
+        for i, part in enumerate(parts, 1):
+            head = ("" if i == 1 else "\n\n") + part["head"] + "\n"
+            full += head
+            yield sse({"token": head, "progress": {"part": i, "of": len(parts)}})
+            if part["msgs"] is None:
+                continue
+            async for tok, _t, _n, _e in stream_reply(part["msgs"], max_tokens=part["max"],
+                                                      temperature=part["temp"], solver=True):
+                if first is None:
+                    first = time.perf_counter() - start
+                ntok += 1
+                full += tok
+                yield sse({"token": tok})
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        yield sse({"error": "Model server is not running. Start run_llm.ps1 first.", "done": True})
+        return
+    except Exception as e:
+        yield sse({"error": str(e), "done": True})
+        return
+
+    elapsed = time.perf_counter() - start
+    gen = max(elapsed - (first or 0), 1e-6)
+    save_turn(m.session_id, m.text, full[:600])
+    yield sse({**done, "parts": len(parts),
+               "stats": {"ttft": round(first or 0, 2), "tps": round(ntok / gen, 1), "tokens": ntok, "ram_mb": llm_ram_mb()}})
+
+
+@app.post("/chat")
+async def chat(m: Msg):
+    try:
+        hits, mode, focus = await _retrieve(m)
+    except Exception as e:
+        print(f"[warn] retrieval failed: {e}")
+        hits, mode, focus = [], "none", None
+
+    if mode in ("walkthrough", "solve", "walk+solve"):
+        return StreamingResponse(
+            _file_session(m, focus, walk=mode in ("walkthrough", "walk+solve"), solve=mode in ("solve", "walk+solve")),
+            media_type="text/event-stream")
+
+    user_msg = m.text
+    if hits:
+        notes = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in hits)
+        user_msg = f"Notes:\n{notes}\n\nQuestion: {m.text}"
+
+    messages = (
+        [{"role": "system", "content": TUTOR_PROMPT if mode == "outline" else SYSTEM_PROMPT}]
+        + get_context(m.session_id)
+        + [{"role": "user", "content": user_msg}]
+    )
+
+    async def gen():
+        reply = ""
+        ttft, n, elapsed = 0.0, 0, 0.0
+        try:
+            async for tok, ttft, n, elapsed in stream_reply(messages, solver=(mode == "outline")):
+                reply += tok
+                yield sse({"token": tok})
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            yield sse({"error": "Model server is not running. Start run_llm.ps1 first.", "done": True})
+            return
+        except Exception as e:
+            yield sse({"error": str(e), "done": True})
+            return
+
+        gen_time = max(elapsed - ttft, 1e-6)
+        stats = {
+            "ttft": round(ttft, 2),
+            "tps": round((n - 1) / gen_time, 1) if n > 1 else 0.0,
+            "tokens": n,
+            "ram_mb": llm_ram_mb(),
+        }
+        save_turn(m.session_id, m.text, reply)  # save the plain question, not the pasted notes
+        yield sse({
+            "done": True,
+            "stats": stats,
+            "sources": sorted({h["source"] for h in hits}),
+            "matches": [{"source": h["source"], "dist": h["dist"]} for h in hits],
+            "mode": mode,
+            "focus": focus["name"] if focus else None,
+            **({"prompt": user_msg} if m.debug else {}),
+        })
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@app.post("/reset/{session_id}")
+def reset_chat(session_id: str):
+    reset(session_id)
+    FOCUS.pop(session_id, None)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- lecture folders
+@app.get("/browse")
+def browse(path: str = ""):
+    """Folder picker for the app: lists sub-folders (inside the allowed locations only)."""
+    _need_indexer()
+    try:
+        return indexer.browse(path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/folders")
+def folders():
+    _need_indexer()
+    return {"folders": indexer.list_folders()}
+
+
+@app.post("/folders")
+def add_folder(f: NewFolder):
+    """Open a lecture folder: it is learned in the background; poll GET /folders for progress."""
+    _need_indexer()
+    try:
+        return indexer.add_folder(f.path, f.name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/folders/{folder_id}")
+def delete_folder(folder_id: str):
+    _need_indexer()
+    try:
+        indexer.remove_folder(folder_id)
+    except KeyError:
+        raise HTTPException(404, "No such folder")
+    return {"ok": True}
+
+
+@app.post("/folders/{folder_id}/scan")
+def scan_folder(folder_id: str, force: bool = False):
+    _need_indexer()
+    if not any(f["id"] == folder_id for f in indexer.list_folders()):
+        raise HTTPException(404, "No such folder")
+    return {"started": bool(indexer.force_rescan(folder_id)) if force else indexer.enqueue(folder_id)}
+
+
+@app.get("/files")
+def files(folder_id: Optional[str] = None):
+    """Every learned file with its chunk count (0 chunks = nothing readable in it)."""
+    _need_indexer()
+    return {"files": indexer.file_status(folder_id)}
+
+
+@app.get("/peek")
+def peek(name: str):
+    """Show how a learned file looks to the assistant, slide by slide, and which slides count as questions."""
+    _need_indexer()
+    files = indexer.list_files()
+    hit = chat_logic.match_files(name + " file", files) or [p for p, n in files if name.lower() in n.lower()]
+    if not hit:
+        raise HTTPException(404, "No learned file matches that name (try /files).")
+    chunks = rag.file_chunks(hit[0])
+    return {
+        "file": os.path.basename(hit[0]),
+        "slides": [{"source": c["source"], "question": chat_logic.looks_like_question(c["text"]),
+                    "text": " ".join(c["text"].split()[:60])} for c in chunks],
+    }
+
+
+@app.get("/library")
+def library():
+    """Alias kept for convenience."""
+    return folders()
+
+
+@app.post("/scan")
+def scan_all(force: bool = False):
+    """force=true re-reads every file again, even ones that have not changed."""
+    _need_indexer()
+    return {"queued": indexer.force_rescan() if force else indexer.enqueue_all()}
+
+
+# ---------------------------------------------------------------- single files and notes
+@app.post("/upload")
+def upload(file: UploadFile = File(...)):
+    if rag is None:
+        raise HTTPException(503, "RAG packages not installed")
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext not in (".pptx", ".pdf", ".docx", ".txt", ".md"):
+        raise HTTPException(400, "Only .pptx, .pdf, .docx, .txt and .md files are supported")
+    path = os.path.join(UPLOADS, os.path.basename(file.filename))
+    with open(path, "wb") as f:
+        shutil.copyfileobj(file.file, f)
+    return {"file": file.filename, "chunks": rag.ingest(path, file.filename)}
+
+
+@app.post("/teach")
+def teach(n: Note):
+    """'remember that the DSA quiz is on Friday' (visible from every lecture folder)"""
+    if rag is None:
+        raise HTTPException(503, "RAG packages not installed")
+    path = os.path.join(UPLOADS, f"note_{abs(hash(n.text))}.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(n.text)
+    return {"chunks": rag.ingest(path, "your note")}
+
+
+
+========== backend\metrics.py ==========
+
+
+
+========== training\train_qlora.py ==========
+
+"""
+QLoRA fine-tune for a 6 GB GPU (RTX 4050) on Windows.
+
+Run from the PROJECT ROOT with the venv active:
+    python training/train_qlora.py
+
+Output: models/lora/persona-lora  (the LoRA adapter + tokenizer)
+"""
+import torch
+from datasets import load_dataset
+from peft import LoraConfig
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+from trl import SFTConfig, SFTTrainer
+
+MODEL_ID = "Qwen/Qwen2.5-1.5B-Instruct"
+DATA_PATH = "data/persona_data.json"
+ADAPTER_OUT = "models/lora/persona-lora"
+
+
+def main():
+    assert torch.cuda.is_available(), "CUDA not available - fix torch install first"
+
+    bnb = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_compute_dtype=torch.bfloat16,
+        bnb_4bit_use_double_quant=True,
+    )
+
+    tok = AutoTokenizer.from_pretrained(MODEL_ID)
+    model = AutoModelForCausalLM.from_pretrained(
+        MODEL_ID, quantization_config=bnb, device_map="auto"
+    )
+
+    ds = load_dataset("json", data_files=DATA_PATH, split="train")
+    ds = ds.train_test_split(test_size=0.05, seed=42)
+    print(f"train: {len(ds['train'])}  validation: {len(ds['test'])}")
+
+    cfg = SFTConfig(
+        output_dir="outputs/persona-lora",
+        num_train_epochs=3,
+        per_device_train_batch_size=1,
+        per_device_eval_batch_size=1,
+        gradient_accumulation_steps=8,
+        gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
+        max_length=1024,              # lower to 512 if you hit out-of-memory
+        learning_rate=2e-4,
+        lr_scheduler_type="cosine",
+        warmup_steps=5,
+        bf16=True,
+        logging_steps=5,
+        eval_strategy="epoch",
+        save_strategy="no",
+        report_to="none",
+        dataloader_num_workers=0,     # avoids multiprocessing problems on Windows
+    )
+
+    trainer = SFTTrainer(
+        model=model,
+        processing_class=tok,
+        train_dataset=ds["train"],
+        eval_dataset=ds["test"],
+        peft_config=LoraConfig(
+            r=16,
+            lora_alpha=32,
+            lora_dropout=0.05,
+            target_modules="all-linear",
+            task_type="CAUSAL_LM",
+        ),
+        args=cfg,
+    )
+
+    trainer.train()
+    trainer.save_model(ADAPTER_OUT)
+    tok.save_pretrained(ADAPTER_OUT)
+    print(f"\nDone. Adapter saved to {ADAPTER_OUT}")
+
+
+if __name__ == "__main__":
+    main()
+
+
+
+========== training\configs.yaml ==========
+
+
+
+========== training\test_load.py ==========
+
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+if __name__ == "__main__":
+    mid = "Qwen/Qwen2.5-1.5B-Instruct"
+
+    bnb = BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_compute_dtype=torch.bfloat16,
+    )
+
+    print("Loading tokenizer...")
+    tok = AutoTokenizer.from_pretrained(mid)
+
+    print("Loading model in 4-bit (first run downloads ~3 GB)...")
+    model = AutoModelForCausalLM.from_pretrained(
+        mid, quantization_config=bnb, device_map="auto"
+    )
+
+    msgs = [{"role": "user", "content": "Introduce yourself in one line."}]
+    ids = tok.apply_chat_template(
+        msgs, add_generation_prompt=True, return_tensors="pt", return_dict=True
+    ).to("cuda")
+
+    out = model.generate(**ids, max_new_tokens=60)
+    print("\nReply:", tok.decode(out[0][ids["input_ids"].shape[1]:], skip_special_tokens=True))
+    print(f"VRAM used: {torch.cuda.memory_allocated() / 1e9:.2f} GB")
+

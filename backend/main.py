@@ -2,8 +2,9 @@
 FastAPI backend. Run from the backend folder:
     uvicorn main:app --host 127.0.0.1 --port 8000
 
-Needs llama-server.exe running first (see run_llm.ps1).
+Needs llama-server.exe running first (main model on 8080, optional stronger model on 8081).
 Set AUTO_INDEX=0 to turn the background folder scanner off.
+Set CHAT_MODEL=main to keep normal chat on the fine-tuned persona model instead of the stronger one.
 """
 import asyncio
 import json
@@ -18,13 +19,17 @@ import httpx
 import psutil
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 import chat_logic
+import memory
+import tools
+import user_memory
 from llm import llm_alive, solver_alive, stream_reply
 from memory import get_context, reset, save_turn
-from persona_prompt import SOLVER_PROMPT, SYSTEM_PROMPT, TUTOR_PROMPT
+from persona_prompt import (CHAT_PROMPT_STRONG, CODER_PROMPT, NOTES_PROMPT, SOLVER_PROMPT,
+                            SYSTEM_PROMPT, TUTOR_PROMPT, WRITER_PROMPT)
 
 try:
     import rag
@@ -39,11 +44,14 @@ UPLOADS = os.path.join(BASE, "uploads")
 os.makedirs(UPLOADS, exist_ok=True)
 
 FOCUS = {}               # session_id -> the file you are currently talking about
+LAST_REPLY = {}          # session_id -> full text of the last answer (so "save this" works)
+CHAT_MODEL = os.environ.get("CHAT_MODEL", "strong")   # "strong" = use the 3B model for normal chat when it is running
 
 MAX_DIST_ALL = 0.50      # searching the whole library: be strict
-MAX_DIST_FOLDER = 0.60   # you picked a lecture folder: be more forgiving
+MAX_DIST_FOLDER = 0.60   # you picked a lecture folder / a file: be more forgiving
 
 
+# ---------------------------------------------------------------- app
 async def _auto_scan_loop():
     """Every few minutes, re-check all folders for new / changed / deleted files."""
     while not indexer.STOP.is_set():
@@ -75,7 +83,9 @@ class Msg(BaseModel):
     session_id: str
     text: str
     folder_id: Optional[str] = None      # limit answers to one lecture folder
-    debug: bool = False                  # also return the exact notes the model received
+    debug: bool = False                  # also return the exact prompt the model received
+    user_id: str = "me"                  # whose long-term memory to use
+    model: Optional[str] = None          # "strong" | "main" (default: CHAT_MODEL)
 
 
 class Note(BaseModel):
@@ -88,7 +98,7 @@ class NewFolder(BaseModel):
 
 
 def llm_ram_mb() -> int:
-    """RAM used by the model server (this is the number for your 'runs in X GB' claim)."""
+    """RAM used by the model servers (this is the number for your 'runs in X GB' claim)."""
     total = 0
     for p in psutil.process_iter(["name", "memory_info"]):
         if (p.info["name"] or "").lower().startswith("llama-server"):
@@ -105,45 +115,95 @@ def _need_indexer():
         raise HTTPException(503, "RAG packages not installed")
 
 
-@app.get("/health")
-async def health():
-    return {
-        "backend": True,
-        "llm": await llm_alive(),
-        "solver": await solver_alive(),
-        "rag": rag is not None,
-        "indexing": bool(indexer and any(f["state"] in ("queued", "indexing") for f in indexer.list_folders())),
-    }
+def _instant(m, text, mode):
+    """A reply produced by code, not by the model (memory commands): instant and predictable."""
+    save_turn(m.session_id, m.text, text)
+    LAST_REPLY[m.session_id] = text
+
+    async def gen():
+        yield sse({"token": text})
+        yield sse({"done": True, "stats": {"ttft": 0, "tps": 0, "tokens": 0, "ram_mb": llm_ram_mb()},
+                   "sources": [], "matches": [], "mode": mode, "focus": None})
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 
-async def _retrieve(m):
-    """Decide what notes to show the model. Returns (hits, mode, focus)."""
-    if rag is None:
-        return [], "none", None
+# ---------------------------------------------------------------- long-term memory
+def _forget(uid, fragment):
+    n = memory.delete_facts(uid, fragment)
+    if n:
+        return n
+    sig = {w for w in re.findall(r"[a-z]+", fragment.lower()) if len(w) > 3}
+    if not sig:
+        return 0
+    need = 1 if len(sig) <= 2 else 2
+    gone = 0
+    for f in memory.list_facts(uid):
+        if len(sig & set(re.findall(r"[a-z]+", f["text"].lower()))) >= need:
+            gone += memory.delete_fact_id(uid, f["id"])
+    return gone
+
+
+def _memory_reply(event, uid):
+    kind, val = event
+    facts = memory.list_facts(uid)
+    if kind == "name_q":
+        name = next((f["text"].split(":", 1)[1].strip() for f in facts if f["text"].startswith("Name:")), None)
+        return f"Your name is {name}." if name else "You haven't told me your name yet. Say \"my name is ...\" and I'll remember it."
+    if kind == "recall":
+        if not facts:
+            return "I don't know anything about you yet. Tell me your name, or say \"remember that ...\"."
+        return "Here's what I remember about you:\n" + "\n".join(f"- {f['text']}" for f in facts)
+    if kind == "forget_all":
+        return f"Done, I've forgotten everything about you ({memory.clear_facts(uid)} things)."
+    if kind == "forget":
+        n = _forget(uid, val)
+        return f"Okay, I forgot {n} thing{'s' if n != 1 else ''} about \"{val}\"." if n else f"I don't have anything stored about \"{val}\"."
+    if kind == "remember":
+        memory.add_fact(uid, val)
+        return f"Got it, I'll remember: {val}"
+    if kind == "refuse":
+        return "I won't store passwords, ID numbers or card details. Anything else, just say \"remember that ...\"."
+    return None
+
+
+def _with_facts(base_prompt, uid):
+    facts = memory.list_facts(uid)
+    if not facts:
+        return base_prompt
+    lines = "\n".join(f"- {f['text']}" for f in facts[-12:])
+    return base_prompt + "\n\nWhat you know about the user (use it naturally when relevant; do not recite it):\n" + lines
+
+
+# ---------------------------------------------------------------- files, focus, retrieval
+def _focus_for(m, files):
+    """Which file is this conversation about? (named in this message, or remembered from before)"""
     focus = FOCUS.get(m.session_id)
-    files = indexer.list_files(m.folder_id) if indexer else []
     mentioned = chat_logic.match_files(m.text, files) if files else []
-    if mentioned:                                   # you named a file: remember it for follow-ups
+    if mentioned:
         focus = {"path": mentioned[0], "name": os.path.basename(mentioned[0])}
         FOCUS[m.session_id] = focus
+    return focus, mentioned
 
-    # "explain everything / all the examples" -> go through the whole file, a few slides at a time
+
+async def _retrieve(m, focus, mentioned):
+    """Decide what notes to show the model. Returns (hits, mode, focus)."""
+    if rag is None or (chat_logic.is_smalltalk(m.text) and not mentioned):
+        return [], "none", focus
+
     if focus:
         walk, solve = chat_logic.is_walkthrough(m.text), chat_logic.is_solve(m.text)
         if walk or solve:
             return [], ("walk+solve" if walk and solve else "solve" if solve else "walkthrough"), focus
-
-    # "what is in this file?" / "check it out" -> give the model an outline of the whole file
-    if focus and chat_logic.is_overview(m.text):
-        outline = await asyncio.to_thread(rag.file_outline, focus["path"])
-        if outline:
-            return [{"text": o["text"], "source": o["source"], "dist": 0.0} for o in outline], "outline", focus
+        if chat_logic.is_overview(m.text):                   # "what is in this file?" -> outline of the file
+            outline = await asyncio.to_thread(rag.file_outline, focus["path"])
+            if outline:
+                return [{"text": o["text"], "source": o["source"], "dist": 0.0} for o in outline], "outline", focus
 
     followup = chat_logic.is_followup(m.text)
     query, path, mode = m.text, None, "search"
-    if focus and (mentioned or followup):           # stay inside the file you are discussing
+    if focus and (mentioned or followup):                    # stay inside the file you are discussing
         path, mode = focus["path"], "focused"
-    elif followup:                                  # "explain that again": reuse the previous question
+    elif followup:                                           # "explain that again": reuse the previous question
         prev = [x["content"] for x in get_context(m.session_id) if x["role"] == "user"]
         if prev:
             query = prev[-1] + " " + m.text
@@ -195,13 +255,81 @@ def _question_chunks(chunks, cap=8):
     return out
 
 
+STYLES = {   # style -> (system prompt, task, max tokens, temperature)
+    "explain": (TUTOR_PROMPT, "Explain these slides clearly. If they contain an example or a worked solution, explain it step by step.", 220, 0.4),
+    "notes": (NOTES_PROMPT, "Write study notes for these slides.", 260, 0.3),
+    "cheatsheet": (NOTES_PROMPT, "Write a very short cheat sheet for these slides: only key definitions and formulas, as bullets.", 160, 0.3),
+    "quiz": (NOTES_PROMPT, "Write 3 quiz questions with short answers based only on these slides. Format each as '**Q:** question' followed by '**A:** answer'.", 260, 0.4),
+}
+
+
+def _group_parts(chunks, style):
+    system, task, max_tokens, temp = STYLES[style]
+    parts = []
+    for grp in _group(chunks):
+        notes = "\n\n".join(f"[{c['source']}]\n{c['text']}" for c in grp)
+        parts.append({"label": _label(grp), "max": max_tokens, "temp": temp, "msgs": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": f"Notes:\n{notes}\n\nQuestion: {task}"}]})
+    return parts
+
+
+async def _solve_parts(chunks, focus):
+    questions = _question_chunks(chunks)
+    if not questions:
+        return [{"label": None, "static": "I couldn't find any practice questions in that file. "
+                                           "(If they are pictures, I can't read them.)", "msgs": None}]
+    parts = []
+    for n, (c, sol) in enumerate(questions, 1):
+        theory = await asyncio.to_thread(rag.search, c["text"][:300], 4, 0.95, None, focus["path"])
+        theory = [h for h in theory if h["text"] != c["text"] and h["source"] != c["source"]][:2]
+        notes = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in theory) or "(no other notes found)"
+        user = f"Notes (theory from the same lecture):\n{notes}\n\nQuestion [{c['source']}]:\n{c['text']}\n"
+        if sol:
+            user += f"\nThe next slide [{sol['source']}] shows:\n{' '.join(sol['text'].split()[:150])}\n"
+        user += "\nSolve it step by step."
+        where = c["source"].split(", ", 1)[-1]
+        parts.append({"label": f"Question {n} ({where})", "max": 450, "temp": 0.2, "msgs": [
+            {"role": "system", "content": SOLVER_PROMPT}, {"role": "user", "content": user}]})
+    return parts
+
+
+async def _run_parts(parts, acc, start):
+    """Run the parts one after another with the stronger model, streaming as we go.
+    acc collects the streamed text ("stream"), clean Markdown ("doc"), token count and first-token time."""
+    for i, part in enumerate(parts, 1):
+        sep = "" if i == 1 else "\n\n"
+        if part.get("label"):
+            head, dochead = f"{sep}== {part['label']} ==\n", f"\n## {part['label']}\n"
+        elif part.get("static"):
+            head, dochead = sep + part["static"] + "\n", part["static"] + "\n"
+        else:
+            head = dochead = ""
+        acc["stream"] += head
+        acc["doc"] += dochead
+        yield sse({"token": head, "progress": {"part": i, "of": len(parts)}})
+        if not part.get("msgs"):
+            continue
+        async for tok, _t, _n, _e in stream_reply(part["msgs"], max_tokens=part["max"],
+                                                  temperature=part["temp"], solver=True):
+            if acc["first"] is None:
+                acc["first"] = time.perf_counter() - start
+            acc["ntok"] += 1
+            acc["stream"] += tok
+            acc["doc"] += tok
+            yield sse({"token": tok})
+        acc["doc"] += "\n"
+
+
+def _stats(acc, start):
+    elapsed = time.perf_counter() - start
+    gen = max(elapsed - (acc["first"] or 0), 1e-6)
+    return {"ttft": round(acc["first"] or 0, 2), "tps": round(acc["ntok"] / gen, 1),
+            "tokens": acc["ntok"], "ram_mb": llm_ram_mb()}
+
+
 async def _file_session(m, focus, walk, solve):
-    """
-    Work through a whole file in order, streamed as one answer:
-      walk  -> explain every few slides
-      solve -> find the practice questions, pull the relevant theory, solve each step by step
-    Uses the stronger "solver" model when it is running, otherwise the main model.
-    """
+    """Work through a whole file: explain every few slides and/or solve its practice questions."""
     chunks = await asyncio.to_thread(rag.file_chunks, focus["path"])
     use_solver = await solver_alive()
     mode = "walk+solve" if (walk and solve) else "solve" if solve else "walkthrough"
@@ -212,69 +340,132 @@ async def _file_session(m, focus, walk, solve):
         yield sse({**done, "stats": {"ttft": 0, "tps": 0, "tokens": 0, "ram_mb": llm_ram_mb()}, "parts": 0})
         return
 
-    parts = []          # each: {"head", "msgs" (None = header only), "max", "temp"}
+    parts = []
     if walk:
-        for grp in _group(chunks):
-            notes = "\n\n".join(f"[{c['source']}]\n{c['text']}" for c in grp)
-            parts.append({"head": f"== {_label(grp)} ==", "max": 220, "temp": 0.4, "msgs": [
-                {"role": "system", "content": TUTOR_PROMPT},
-                {"role": "user", "content": f"Notes:\n{notes}\n\nQuestion: Explain these slides clearly. "
-                                            "If they contain an example or a worked solution, explain it step by step."}]})
+        parts += _group_parts(chunks, "explain")
     if solve:
-        questions = _question_chunks(chunks)
         if walk:
-            parts.append({"head": "== PRACTICE QUESTIONS ==", "msgs": None})
-        if not questions:
-            parts.append({"head": "I couldn't find any practice questions in that file. "
-                                  "(If they are pictures, I can't read them.)", "msgs": None})
-        for n, (c, sol) in enumerate(questions, 1):
-            theory = await asyncio.to_thread(rag.search, c["text"][:300], 4, 0.95, None, focus["path"])
-            theory = [h for h in theory if h["text"] != c["text"] and h["source"] != c["source"]][:2]
-            notes = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in theory) or "(no other notes found)"
-            user = f"Notes (theory from the same lecture):\n{notes}\n\nQuestion [{c['source']}]:\n{c['text']}\n"
-            if sol:
-                user += f"\nThe next slide [{sol['source']}] shows:\n{' '.join(sol['text'].split()[:150])}\n"
-            user += "\nSolve it step by step."
-            where = c["source"].split(", ", 1)[-1]
-            parts.append({"head": f"== Question {n} ({where}) ==", "max": 450, "temp": 0.2, "msgs": [
-                {"role": "system", "content": SOLVER_PROMPT}, {"role": "user", "content": user}]})
+            parts.append({"label": "PRACTICE QUESTIONS", "msgs": None})
+        parts += await _solve_parts(chunks, focus)
 
-    start, first, ntok, full = time.perf_counter(), None, 0, ""
+    acc, start = {"stream": "", "doc": "", "ntok": 0, "first": None}, time.perf_counter()
     try:
-        for i, part in enumerate(parts, 1):
-            head = ("" if i == 1 else "\n\n") + part["head"] + "\n"
-            full += head
-            yield sse({"token": head, "progress": {"part": i, "of": len(parts)}})
-            if part["msgs"] is None:
-                continue
-            async for tok, _t, _n, _e in stream_reply(part["msgs"], max_tokens=part["max"],
-                                                      temperature=part["temp"], solver=True):
-                if first is None:
-                    first = time.perf_counter() - start
-                ntok += 1
-                full += tok
-                yield sse({"token": tok})
+        async for ev in _run_parts(parts, acc, start):
+            yield ev
     except (httpx.ConnectError, httpx.ConnectTimeout):
-        yield sse({"error": "Model server is not running. Start run_llm.ps1 first.", "done": True})
+        yield sse({"error": "Model server is not running. Start it first.", "done": True})
         return
     except Exception as e:
         yield sse({"error": str(e), "done": True})
         return
+    save_turn(m.session_id, m.text, acc["stream"][:600])
+    LAST_REPLY[m.session_id] = acc["stream"]
+    yield sse({**done, "parts": len(parts), "stats": _stats(acc, start)})
 
-    elapsed = time.perf_counter() - start
-    gen = max(elapsed - (first or 0), 1e-6)
-    save_turn(m.session_id, m.text, full[:600])
-    yield sse({**done, "parts": len(parts),
-               "stats": {"ttft": round(first or 0, 2), "tps": round(ntok / gen, 1), "tokens": ntok, "ram_mb": llm_ram_mb()}})
+
+KIND_TITLES = {"notes": "Study notes", "solutions": "Solutions", "quiz": "Quiz", "cheatsheet": "Cheat sheet"}
+
+
+async def _doc_session(m, focus, req):
+    """Make a file: the model writes the content, tools.write_file saves it into the outputs folder."""
+    fmt, kind = req["fmt"], req["kind"]
+    done = {"done": True, "sources": [], "matches": [], "mode": "file", "focus": focus["name"] if focus else None}
+    acc, start = {"stream": "", "doc": "", "ntok": 0, "first": None}, time.perf_counter()
+
+    def finish(path):
+        note = " (PDF isn't supported yet, so this is a Word file. Open it and use Save As > PDF.)" if req["pdf"] else ""
+        text = f"\n\nSaved: {path}{note}\n"
+        save_turn(m.session_id, m.text, f"[created file {os.path.basename(path)}]")
+        return [sse({"token": text}), sse({**done, "file": path, "filename": os.path.basename(path), "stats": _stats(acc, start)})]
+
+    try:
+        use_last = req["wants_last"] or (focus is None and chat_logic.refers_to_last_reply(m.text))
+        if use_last:                                              # "save this as notes.md"
+            body = LAST_REPLY.get(m.session_id)
+            if not body:
+                yield sse({"token": "There's nothing to save yet. Ask me something first, then say \"save this as notes.md\"."})
+                yield sse({**done, "stats": _stats(acc, start)})
+                return
+            title = req["name"] or "Saved reply"
+        elif focus and rag is not None:                           # notes / quiz / solutions from a lecture file
+            chunks = await asyncio.to_thread(rag.file_chunks, focus["path"])
+            if not chunks:
+                yield sse({"token": "I couldn't find any readable text in that file. It may be made of pictures."})
+                yield sse({**done, "stats": _stats(acc, start)})
+                return
+            parts = (await _solve_parts(chunks, focus)) if kind == "solutions" else _group_parts(chunks, kind if kind in STYLES else "notes")
+            yield sse({"token": f"Writing your {fmt} file ({len(parts)} parts)...\n\n"})
+            async for ev in _run_parts(parts, acc, start):
+                yield ev
+            body = acc["doc"]
+            title = f"{KIND_TITLES[kind]} - {os.path.splitext(focus['name'])[0]}"
+        else:                                                      # a document or code file from a request
+            is_code = fmt in tools.CODE_EXT
+            instruction = re.sub(r"^\s*(please\s+)?(can you\s+)?", "", m.text, flags=re.I)
+            user = instruction
+            if rag is not None and not is_code:
+                hits = await asyncio.to_thread(rag.search, m.text, 3, MAX_DIST_ALL, m.folder_id)
+                if hits:
+                    user = "Notes (use them if relevant):\n" + "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in hits) + f"\n\nRequest: {instruction}"
+            msgs = [{"role": "system", "content": CODER_PROMPT if is_code else WRITER_PROMPT}, {"role": "user", "content": user}]
+            yield sse({"token": f"Writing your {fmt} file...\n\n"})
+            async for ev in _run_parts([{"label": None, "msgs": msgs, "max": 700 if is_code else 900, "temp": 0.3}], acc, start):
+                yield ev
+            body = acc["doc"]
+            title = req["name"] or re.sub(r"[^\w ]+", "", instruction)[:50].strip() or "Document"
+            h1 = re.match(r"\s*#\s+(.+)", body)                  # use the document's own title when it has one
+            if h1 and not req["name"] and not is_code:
+                title, body = h1.group(1).strip(), body[h1.end():]
+        path = await asyncio.to_thread(tools.write_file, fmt, title, body, req["name"])
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        yield sse({"error": "Model server is not running. Start it first.", "done": True})
+        return
+    except Exception as e:
+        yield sse({"error": f"Could not make the file: {e}", "done": True})
+        return
+    for ev in finish(path):
+        yield ev
+
+
+# ---------------------------------------------------------------- routes: chat
+@app.get("/health")
+async def health():
+    return {
+        "backend": True,
+        "llm": await llm_alive(),
+        "solver": await solver_alive(),
+        "rag": rag is not None,
+        "indexing": bool(indexer and any(f["state"] in ("queued", "indexing") for f in indexer.list_folders())),
+    }
 
 
 @app.post("/chat")
 async def chat(m: Msg):
+    uid = m.user_id or "me"
+
+    # 1) memory commands: handled by code, not by the model
+    events = user_memory.extract(m.text)
+    if events and events[0][0] not in ("fact",):
+        reply = _memory_reply(events[0], uid)
+        if reply:
+            return _instant(m, reply, "memory")
+    for kind, val in events:                                # quietly learn facts like your name
+        if kind == "fact":
+            memory.add_fact(uid, val)
+
+    # 2) which file are we talking about?  3) is this a "make me a file" request?
+    files = indexer.list_files(m.folder_id) if indexer else []
+    focus, mentioned = _focus_for(m, files)
+    req = tools.parse_request(m.text, [n for _, n in files])
+    if req:
+        return StreamingResponse(_doc_session(m, focus, req), media_type="text/event-stream")
+
+    # 4) normal chat (or explain / solve a file)
     try:
-        hits, mode, focus = await _retrieve(m)
+        hits, mode, focus = await _retrieve(m, focus, mentioned)
     except Exception as e:
         print(f"[warn] retrieval failed: {e}")
-        hits, mode, focus = [], "none", None
+        hits, mode, focus = [], "none", focus
 
     if mode in ("walkthrough", "solve", "walk+solve"):
         return StreamingResponse(
@@ -286,34 +477,30 @@ async def chat(m: Msg):
         notes = "\n\n".join(f"[{h['source']}]\n{h['text']}" for h in hits)
         user_msg = f"Notes:\n{notes}\n\nQuestion: {m.text}"
 
-    messages = (
-        [{"role": "system", "content": TUTOR_PROMPT if mode == "outline" else SYSTEM_PROMPT}]
-        + get_context(m.session_id)
-        + [{"role": "user", "content": user_msg}]
-    )
+    strong = (m.model or CHAT_MODEL) == "strong" and await solver_alive()
+    use_solver = strong or mode == "outline"
+    system = TUTOR_PROMPT if mode == "outline" else _with_facts(CHAT_PROMPT_STRONG if strong else SYSTEM_PROMPT, uid)
+    messages = [{"role": "system", "content": system}] + get_context(m.session_id) + [{"role": "user", "content": user_msg}]
 
     async def gen():
         reply = ""
         ttft, n, elapsed = 0.0, 0, 0.0
         try:
-            async for tok, ttft, n, elapsed in stream_reply(messages, solver=(mode == "outline")):
+            async for tok, ttft, n, elapsed in stream_reply(messages, temperature=0.5, solver=use_solver):
                 reply += tok
                 yield sse({"token": tok})
         except (httpx.ConnectError, httpx.ConnectTimeout):
-            yield sse({"error": "Model server is not running. Start run_llm.ps1 first.", "done": True})
+            yield sse({"error": "Model server is not running. Start it first.", "done": True})
             return
         except Exception as e:
             yield sse({"error": str(e), "done": True})
             return
 
         gen_time = max(elapsed - ttft, 1e-6)
-        stats = {
-            "ttft": round(ttft, 2),
-            "tps": round((n - 1) / gen_time, 1) if n > 1 else 0.0,
-            "tokens": n,
-            "ram_mb": llm_ram_mb(),
-        }
+        stats = {"ttft": round(ttft, 2), "tps": round((n - 1) / gen_time, 1) if n > 1 else 0.0,
+                 "tokens": n, "ram_mb": llm_ram_mb()}
         save_turn(m.session_id, m.text, reply)  # save the plain question, not the pasted notes
+        LAST_REPLY[m.session_id] = reply
         yield sse({
             "done": True,
             "stats": stats,
@@ -321,7 +508,8 @@ async def chat(m: Msg):
             "matches": [{"source": h["source"], "dist": h["dist"]} for h in hits],
             "mode": mode,
             "focus": focus["name"] if focus else None,
-            **({"prompt": user_msg} if m.debug else {}),
+            "solver": use_solver,
+            **({"prompt": system + "\n\n--------\n" + user_msg} if m.debug else {}),
         })
 
     return StreamingResponse(gen(), media_type="text/event-stream")
@@ -331,10 +519,51 @@ async def chat(m: Msg):
 def reset_chat(session_id: str):
     reset(session_id)
     FOCUS.pop(session_id, None)
+    LAST_REPLY.pop(session_id, None)
     return {"ok": True}
 
 
-# ---------------------------------------------------------------- lecture folders
+# ---------------------------------------------------------------- routes: long-term memory
+@app.get("/memory")
+def get_memory(user_id: str = "me"):
+    return {"facts": memory.list_facts(user_id)}
+
+
+@app.post("/memory")
+def add_memory(n: Note, user_id: str = "me"):
+    if user_memory.SENSITIVE.search(n.text):
+        raise HTTPException(400, "I won't store passwords, ID numbers or card details.")
+    return {"added": memory.add_fact(user_id, n.text)}
+
+
+@app.delete("/memory/{fact_id}")
+def delete_memory(fact_id: int, user_id: str = "me"):
+    if not memory.delete_fact_id(user_id, fact_id):
+        raise HTTPException(404, "No such memory")
+    return {"ok": True}
+
+
+@app.delete("/memory")
+def clear_memory(user_id: str = "me"):
+    return {"cleared": memory.clear_facts(user_id)}
+
+
+# ---------------------------------------------------------------- routes: files the assistant made
+@app.get("/outputs")
+def outputs():
+    return {"folder": tools.OUTPUT_DIR, "files": tools.list_outputs()}
+
+
+@app.get("/outputs/{name}")
+def get_output(name: str):
+    safe = os.path.basename(name)
+    path = os.path.join(tools.OUTPUT_DIR, safe)
+    if safe != name or not os.path.isfile(path):
+        raise HTTPException(404, "No such file")
+    return FileResponse(path, filename=safe)
+
+
+# ---------------------------------------------------------------- routes: lecture folders
 @app.get("/browse")
 def browse(path: str = ""):
     """Folder picker for the app: lists sub-folders (inside the allowed locations only)."""
@@ -390,8 +619,8 @@ def files(folder_id: Optional[str] = None):
 def peek(name: str):
     """Show how a learned file looks to the assistant, slide by slide, and which slides count as questions."""
     _need_indexer()
-    files = indexer.list_files()
-    hit = chat_logic.match_files(name + " file", files) or [p for p, n in files if name.lower() in n.lower()]
+    known = indexer.list_files()
+    hit = chat_logic.match_files(name + " file", known) or [p for p, n in known if name.lower() in n.lower()]
     if not hit:
         raise HTTPException(404, "No learned file matches that name (try /files).")
     chunks = rag.file_chunks(hit[0])
@@ -415,7 +644,7 @@ def scan_all(force: bool = False):
     return {"queued": indexer.force_rescan() if force else indexer.enqueue_all()}
 
 
-# ---------------------------------------------------------------- single files and notes
+# ---------------------------------------------------------------- routes: single files and notes
 @app.post("/upload")
 def upload(file: UploadFile = File(...)):
     if rag is None:
