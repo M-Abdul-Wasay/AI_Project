@@ -19,6 +19,7 @@ HELP = """
     /newchat              start a fresh conversation (long-term memory is kept)
     /model auto|main|strong   which model answers normal chat (strong = the 3B model, if running)
     /debug                show / hide the exact prompt the model receives
+    /name <new name>      rename the assistant (or just say: your name is Ilm)
   MEMORY (the assistant remembers you between chats)
     my name is ...        it picks up facts like this by itself
     remember that ...     save something;   forget ...   remove something
@@ -117,6 +118,12 @@ def command(line):
             print(f"  normal chat model: {arg}")
         else:
             print("  use: /model auto | main | strong")
+    elif cmd == "/name":
+        if not arg:
+            print("  my name is", httpx.get(f"{BASE}/settings/name").json()["name"], "- change it with: /name Ilm")
+        else:
+            r = httpx.post(f"{BASE}/settings/name", json={"name": arg})
+            print("  I'm now", r.json()["name"] if r.status_code == 200 else r.json().get("detail"))
     elif cmd == "/memory":
         facts = httpx.get(f"{BASE}/memory").json()["facts"]
         if not facts:

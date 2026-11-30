@@ -18,6 +18,9 @@ FORGET_ALL = re.compile(r"^\s*(?:please\s+)?(?:forget\s+(?:everything|all)|(?:cl
 FORGET = re.compile(r"^\s*(?:please\s+)?(?:forget|delete|remove)\s+(?:that\s+|about\s+|my\s+)?(.{2,80}?)\s*[.!]?\s*$", re.I)
 REMEMBER = re.compile(r"^\s*(?:please\s+)?(?:remember|don'?t\s+forget|note\s+that|keep\s+in\s+mind)\s*(?:that|this|:)?\s*(.{3,200}?)\s*$", re.I)
 
+RENAME = re.compile(
+    r"^\s*(?:from\s+now\s+on[, ]+)?(?:your\s+name\s+is|your\s+name\s+will\s+be|call\s+yourself|rename\s+yourself\s+(?:to|as)|"
+    r"i(?:'ll|\s+will|\s+want\s+to)\s+call\s+you|i\s+am\s+naming\s+you|you\s+are\s+now\s+called)\s+(.+?)\s*[.!]?\s*$", re.I)
 NAME = re.compile(r"\b(?:my\s+name\s+is|my\s+name's|call\s+me|you\s+can\s+call\s+me|i\s+am\s+called)\s+(.+)", re.I)
 SEMESTER = re.compile(r"\b(?:i\s*am|i'm|im)\s+in\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+semester\b", re.I)
 STUDIES = re.compile(r"\bi(?:'m|\s+am)?\s+(?:study|studying)\s+([A-Za-z &]{3,40}?)(?:\s+at\s+([A-Za-z &]{2,40}?))?(?:[.,!?]|\s+and\b|\s+in\b|$)", re.I)
@@ -47,6 +50,10 @@ def extract(text):
       ("remember", fact) | ("refuse", None) | ("fact", "Key: value")
     """
     t = text.strip()
+    m = RENAME.match(t)
+    if m:
+        new = _clean_name(m.group(1))
+        return [("rename", new)] if new else []
     if NAME_Q.search(t):
         return [("name_q", None)]
     if RECALL.search(t):

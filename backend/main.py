@@ -24,6 +24,7 @@ from pydantic import BaseModel
 
 import chat_logic
 import memory
+import persona_prompt as pp
 import tools
 import user_memory
 from llm import llm_alive, solver_alive, stream_reply
@@ -90,6 +91,10 @@ class Msg(BaseModel):
 
 class Note(BaseModel):
     text: str
+
+
+class NameBody(BaseModel):
+    name: str
 
 
 class NewFolder(BaseModel):
@@ -161,6 +166,11 @@ def _memory_reply(event, uid):
     if kind == "remember":
         memory.add_fact(uid, val)
         return f"Got it, I'll remember: {val}"
+    if kind == "rename":
+        try:
+            return f"Done. From now on I'm {pp.set_name(val)}."
+        except ValueError as e:
+            return str(e)
     if kind == "refuse":
         return "I won't store passwords, ID numbers or card details. Anything else, just say \"remember that ...\"."
     return None
@@ -479,7 +489,7 @@ async def chat(m: Msg):
 
     strong = (m.model or CHAT_MODEL) == "strong" and await solver_alive()
     use_solver = strong or mode == "outline"
-    system = TUTOR_PROMPT if mode == "outline" else _with_facts(CHAT_PROMPT_STRONG if strong else SYSTEM_PROMPT, uid)
+    system = TUTOR_PROMPT if mode == "outline" else _with_facts(pp.CHAT_PROMPT_STRONG if strong else pp.SYSTEM_PROMPT, uid)
     messages = [{"role": "system", "content": system}] + get_context(m.session_id) + [{"role": "user", "content": user_msg}]
 
     async def gen():
@@ -521,6 +531,20 @@ def reset_chat(session_id: str):
     FOCUS.pop(session_id, None)
     LAST_REPLY.pop(session_id, None)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- routes: assistant name
+@app.get("/settings/name")
+def get_name():
+    return {"name": pp.NAME}
+
+
+@app.post("/settings/name")
+def set_name(b: NameBody):
+    try:
+        return {"name": pp.set_name(b.name)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 # ---------------------------------------------------------------- routes: long-term memory
