@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Ilm",
+  "version": "1.0.0",
+  "description": "Downloads course materials from LMS",
+  "permissions": [
+    "downloads",
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://lms.nust.edu.pk/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://lms.nust.edu.pk/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+"icons": {
+  "16": "icons/icon16.png",
+  "48": "icons/icon48.png",
+  "128": "icons/icon128.png"
+},
+
+"action": {
+  "default_icon": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "default_popup": "popup.html",
+  "default_title": "LMS File Downloader"
+},
+  "background": {
+    "service_worker": "background.js"
+  }
+}

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <title>LMS Downloader</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+
+<body>
+
+  <div class="container">
+    <div class="header">
+      <img src="icons/icon128.png" alt="ILM Logo">
+      <h2>Ilm - File Downloader</h2>
+    </div>
+    <p>Download your university course materials.</p>
+
+    <div id="status">Ready to connect to LMS</div>
+
+    <button id="scanBtn">Scan My Courses</button>
+
+    <button id="downloadBtn" disabled>
+      Download All Materials
+    </button>
+
+    <div id="courseList"></div>
+    <p id="progress"></p>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+
+</html>
