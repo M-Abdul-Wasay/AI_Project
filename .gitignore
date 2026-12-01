@@ -8,3 +8,4 @@ app/build/
 .dart_tool/
 logs/
 backend/uploads/
+backend/cache/

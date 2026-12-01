@@ -33,7 +33,8 @@
       localStorage.setItem(KEY, JSON.stringify({
         session: state.session, folder: state.folder, wide: state.wide,
         messages: state.messages.filter(m => !m.pending).slice(-40).map(m => ({
-          role: m.role, text: m.text, error: m.error, sources: m.sources, stats: m.stats, file: m.file })),
+          role: m.role, text: m.text, error: m.error, sources: m.sources, stats: m.stats, file: m.file,
+          slides: m.slides, focus_file: m.focus_file })),
       }));
     } catch (e) { /* storage full or blocked: not important */ }
   }
@@ -135,6 +136,35 @@
   .ilm-md hr{border:0;border-top:1px solid var(--line);margin:14px 0}
   .ilm-md a{color:var(--blue);text-decoration:none;font-weight:600}.ilm-md a:hover{text-decoration:underline}
   .ilm-md .ilm-cite{display:inline-block;font-size:11.5px;font-weight:600;color:var(--blue);background:var(--blue-soft);border-radius:999px;padding:0 8px;margin:0 1px;vertical-align:1px;white-space:nowrap}
+  .ilm-md .ilm-cite{border:0;font-family:inherit;line-height:1.6;cursor:pointer;transition:background .15s ease,color .15s ease}
+  .ilm-md .ilm-cite:hover{background:var(--blue);color:#fff}
+  .ilm-md .ilm-cite.off{cursor:default;color:var(--slate);background:var(--line-2)}
+  .ilm-md .ilm-cite.off:hover{color:var(--slate);background:var(--line-2)}
+  button.ilm-src{font:inherit;font-size:12px;cursor:pointer}
+  button.ilm-src:hover{border-color:var(--blue);color:var(--blue)}
+  /* slide viewer */
+  .ilm-viewer{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;background:linear-gradient(165deg,#EEF2FB 0%,#E4F1F3 60%,#D7EEEB 100%);
+    opacity:0;transform:translateY(10px);pointer-events:none;transition:opacity .18s ease,transform .2s ease}
+  .ilm-viewer.show{opacity:1;transform:none;pointer-events:auto}
+  .ilm-vhead{display:flex;align-items:flex-start;gap:10px;padding:16px 12px 10px 18px}
+  .ilm-vhead div{flex:1;min-width:0}
+  .ilm-vhead .ilm-eyebrow{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ilm-vtitle{margin:4px 0 0;font-size:19px;line-height:1.25;font-weight:600;color:var(--navy)}
+  .ilm-vbody{flex:1;overflow:auto;padding:4px 18px 12px}
+  .ilm-vframe{position:relative;background:var(--card);border-radius:8px;box-shadow:var(--shadow);border:1px solid var(--line-2);overflow:hidden;min-height:120px}
+  .ilm-vframe img{display:block;width:100%;height:auto}
+  .ilm-vframe img[hidden]{display:none}
+  .ilm-vwait{padding:34px 18px;text-align:center;color:var(--slate);font-size:13.5px}
+  .ilm-vwait i{display:block;width:34px;height:34px;margin:0 auto 12px;border-radius:50%;border:3px solid var(--blue-soft);border-top-color:var(--blue);animation:ilm-spin .9s linear infinite}
+  @keyframes ilm-spin{to{transform:rotate(360deg)}}
+  .ilm-vtext{margin-top:12px;background:rgba(255,255,255,.7);border:1px solid var(--line-2);border-radius:8px;padding:12px 14px;color:var(--slate);font-size:13.5px;white-space:pre-wrap;max-height:220px;overflow:auto}
+  .ilm-vtext:empty{display:none}
+  .ilm-vfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 18px 16px}
+  .ilm-vfoot span{font-size:12px;font-weight:600;letter-spacing:.14em;color:var(--muted)}
+  .ilm-vbtn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);color:var(--navy);border-radius:999px;padding:7px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+  .ilm-vbtn:hover:not(:disabled){border-color:var(--blue);color:var(--blue)}
+  .ilm-vbtn:disabled{opacity:.4;cursor:default}
+  .ilm-vbtn:focus-visible{outline:2px solid var(--blue)}
   .ilm-md .ilm-answer{background:#FFF7E9;border-left:3px solid var(--amber);border-radius:0 8px 8px 0;padding:10px 12px;color:var(--navy)}
   @media (max-width:520px){.ilm-root{right:16px;bottom:16px}.ilm-panel,.ilm-root.wide .ilm-panel{position:fixed;inset:0;width:auto;height:auto;border-radius:0}
     .ilm-root.open .ilm-launch{display:none}}
@@ -154,7 +184,7 @@
          .replace(/(^|[^*\w])\*(?!\s)(.+?)\*(?!\w)/g, "$1<em>$2</em>")
          .replace(/(^|[^_\w])_(?!\s)(.+?)_(?!\w)/g, "$1<em>$2</em>")
          .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-         .replace(/\[((?:Slides?|Pages?|Section)\s[^\]]{1,80})\]/gi, '<span class="ilm-cite">$1</span>');
+         .replace(/\[((?:Slides?|Pages?)\s[^\]]{1,120})\]/gi, (_, c) => `<button type="button" class="ilm-cite" data-cite="${c}" title="Open ${c}">${c.replace(/\s+of\s+.*$/i, "").replace(/\s+-\s+.*$/, "")}</button>`);
     return s.replace(/\u0000(\d+)\u0000/g, (_, i) => "<code>" + codes[+i] + "</code>");
   }
 
@@ -266,6 +296,13 @@
       </header>
       <div class="ilm-scope"><label class="ilm-eyebrow" for="ilm-folder">From</label><select id="ilm-folder"><option value="">All my files</option></select></div>
       <div class="ilm-body" aria-live="polite"></div>
+      <div class="ilm-viewer" role="dialog" aria-label="Slide viewer" aria-hidden="true">
+        <div class="ilm-vhead"><div><span class="ilm-eyebrow ilm-vfile"></span><h4 class="ilm-vtitle"></h4></div>
+          <button class="ilm-icon" data-act="vclose" title="Back to chat" aria-label="Close slide">${ICONS.close}</button></div>
+        <div class="ilm-vbody"><div class="ilm-vframe"><img alt=""><div class="ilm-vwait"></div></div><div class="ilm-vtext"></div></div>
+        <div class="ilm-vfoot"><button class="ilm-vbtn" data-act="vprev">&larr; Prev</button><span class="ilm-vcount"></span>
+          <button class="ilm-vbtn" data-act="vnext">Next &rarr;</button></div>
+      </div>
       <form class="ilm-foot">
         <textarea rows="1" placeholder="Ask about your slides..." aria-label="Message"></textarea>
         <button class="ilm-send" type="submit" aria-label="Send">${ICONS.send}</button>
@@ -290,6 +327,7 @@
   }
 
   function fillMessage(wrap, msg) {
+    wrap.__msg = msg;
     const bubble = wrap.firstChild;
     if (msg.role === "user") { bubble.textContent = msg.text; return; }
     let html = "";
@@ -301,6 +339,7 @@
     else if (msg.pending && !msg.error) html += '<span class="ilm-typing"><i></i><i></i><i></i></span>';
     if (msg.file) html += `<a class="ilm-file" href="${API}/outputs/${encodeURIComponent(msg.file)}" download>Download ${esc(msg.file)}</a>`;
     bubble.innerHTML = html;
+    if (!msg.pending) bubble.querySelectorAll(".ilm-cite").forEach(b => { if (!resolveRef(msg, b.dataset.cite)) b.classList.add("off"); });
 
     let meta = wrap.querySelector(".ilm-meta");
     if (meta) meta.remove();
@@ -313,8 +352,10 @@
       meta.appendChild(lab);
     }
     (msg.sources || []).slice(0, 6).forEach(s => {
-      const chip = document.createElement("span");
-      chip.className = "ilm-src"; chip.textContent = s; chip.title = s;
+      const ref = resolveRef(msg, s);
+      const chip = document.createElement(ref ? "button" : "span");
+      chip.className = "ilm-src"; chip.textContent = s; chip.title = ref ? "Open " + s : s;
+      if (ref) { chip.type = "button"; chip.dataset.cite = s; }
       meta.appendChild(chip);
     });
     const gap = document.createElement("span");
@@ -405,6 +446,8 @@
           if (ev.error) bot.error = ev.error;
           if (ev.done) {
             bot.sources = ev.sources || [];
+            bot.slides = ev.slides || [];
+            bot.focus_file = ev.focus_file || null;
             bot.stats = ev.stats;
             if (ev.filename) bot.file = ev.filename;
           }
@@ -476,6 +519,78 @@
     } catch (e) { /* RAG off */ }
   }
 
+  // ------------------------------------------------------------ slide viewer
+  // "[Slide 5]", "[Slide 5 of Lecture 6.pptx - Title]", "Lecture 6.pptx, slide 5"  ->  {fid, num, file}
+  function resolveRef(msg, cite) {
+    if (!msg || !cite) return null;
+    const m = cite.match(/(?:slides?|pages?)\s*(\d+)/i);
+    if (!m) return null;
+    const num = +m[1];
+    let file = (cite.match(/^(.*?),\s*(?:slide|page)\s*\d+/i) || cite.match(/\bof\s+(.+?)(?:\s+-\s+.*)?$/i) || [])[1];
+    file = file && file.trim().toLowerCase();
+    const slides = msg.slides || [];
+    const sameFile = s => !file || s.file.toLowerCase() === file;
+    let hit = slides.find(s => s.num === num && sameFile(s));
+    if (hit) return { fid: hit.fid, num, file: hit.file };
+    const ff = msg.focus_file;
+    if (ff && (!file || ff.name.toLowerCase() === file)) return { fid: ff.fid, num, file: ff.name };
+    hit = slides.find(sameFile);                          // cited a slide we did not send, but we know the file
+    return hit ? { fid: hit.fid, num, file: hit.file } : null;
+  }
+
+  const viewer = $(".ilm-viewer"), vImg = $(".ilm-vframe img"), vWait = $(".ilm-vwait"), vText = $(".ilm-vtext");
+  const vFile = $(".ilm-vfile"), vTitle = $(".ilm-vtitle"), vCount = $(".ilm-vcount");
+  const vPrev = $('[data-act="vprev"]'), vNext = $('[data-act="vnext"]');
+  const view = { fid: null, num: 0, count: 0, token: 0 };
+
+  async function openSlide(ref) {
+    const token = ++view.token;
+    Object.assign(view, { fid: ref.fid, num: ref.num });
+    viewer.classList.add("show"); viewer.setAttribute("aria-hidden", "false");
+    vFile.textContent = ref.file || ""; vTitle.textContent = `Slide ${ref.num}`; vText.textContent = "";
+    vImg.hidden = true; vImg.removeAttribute("src");
+    vWait.hidden = false; vWait.innerHTML = "<i></i>Opening the slide...";
+    vPrev.disabled = vNext.disabled = true;
+    let info;
+    try { info = await getJSON(`/slide/${ref.fid}/${ref.num}/info`); }
+    catch (e) { if (token === view.token) vWait.textContent = "Couldn't find this slide. The file may have been moved or deleted."; return; }
+    if (token !== view.token) return;
+    const kind = info.kind === "page" ? "Page" : "Slide";
+    view.count = info.count;
+    vFile.textContent = info.file;
+    vTitle.textContent = `${kind} ${info.num}` + (info.title ? ` · ${info.title}` : "");
+    vCount.textContent = info.count ? `${info.num} / ${info.count}` : "";
+    vPrev.disabled = info.num <= 1; vNext.disabled = !info.count || info.num >= info.count;
+    vText.textContent = info.text || "";
+    if (!info.image) {
+      vWait.textContent = "Install Microsoft PowerPoint or LibreOffice to see slide pictures. Here is the slide's text:";
+      return;
+    }
+    vWait.innerHTML = "<i></i>Rendering the slide" + (info.kind === "slide" ? " (the first slide of a deck takes a few seconds)..." : "...");
+    vImg.onload = () => { if (token === view.token) { vWait.hidden = true; vImg.hidden = false; vText.textContent = ""; } };
+    vImg.onerror = () => { if (token === view.token) vWait.textContent = "Couldn't draw this slide. Here is its text:"; };
+    vImg.alt = vTitle.textContent;
+    vImg.src = `${API}/slide/${ref.fid}/${ref.num}.png`;
+  }
+  function closeSlide() { viewer.classList.remove("show"); viewer.setAttribute("aria-hidden", "true"); view.token++; }
+  function stepSlide(d) {
+    const n = view.num + d;
+    if (view.fid && n >= 1 && (!view.count || n <= view.count)) openSlide({ fid: view.fid, num: n, file: vFile.textContent });
+  }
+  body.addEventListener("click", e => {
+    const el = e.target.closest(".ilm-cite, button.ilm-src");
+    if (!el || el.classList.contains("off")) return;
+    const ref = resolveRef(el.closest(".ilm-msg") && el.closest(".ilm-msg").__msg, el.dataset.cite);
+    if (ref) openSlide(ref);
+  });
+  root.querySelector('[data-act="vclose"]').onclick = closeSlide;
+  vPrev.onclick = () => stepSlide(-1);
+  vNext.onclick = () => stepSlide(1);
+  viewer.addEventListener("keydown", e => {
+    if (e.key === "ArrowLeft") stepSlide(-1);
+    if (e.key === "ArrowRight") stepSlide(1);
+  });
+
   // ------------------------------------------------------------ events
   function autosize() {
     input.style.height = "auto";
@@ -515,7 +630,10 @@
   input.addEventListener("keydown", e => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $(".ilm-foot").requestSubmit(); }
   });
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && state.open) setOpen(false); });
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !state.open) return;
+    if (viewer.classList.contains("show")) closeSlide(); else setOpen(false);
+  });
 
   state.messages.forEach(m => { m.pending = false; });
   renderAll();

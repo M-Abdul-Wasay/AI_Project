@@ -89,6 +89,59 @@ def _slide_texts(shapes):
                 yield " | ".join(c.text.strip() for c in row.cells)
 
 
+OCR_BELOW_WORDS = 40      # slides with less real text than this get their pictures read
+OCR_MAX_PICTURES = 3
+
+
+def _pictures(shapes):
+    """Every picture on a slide (inside groups too), biggest first: [(area, image bytes)]."""
+    out = []
+    for sh in shapes:
+        try:
+            if sh.shape_type == 6:
+                out += _pictures(sh.shapes)
+                continue
+            img = getattr(sh, "image", None)          # pictures and picture placeholders
+            if img is not None and (sh.width or 0) * (sh.height or 0) > 0:
+                out.append(((sh.width or 0) * (sh.height or 0), img.blob))
+        except Exception:
+            continue                                  # linked / unsupported picture
+    return sorted(out, key=lambda x: -x[0])
+
+
+def _ocr_pictures(slide, slide_area):
+    import ocr
+
+    texts = []
+    for area, blob in _pictures(slide.shapes)[:OCR_MAX_PICTURES]:
+        if slide_area and area < slide_area * 0.04:    # logos / icons: skip
+            continue
+        t = ocr.image_text(blob)
+        if t:
+            texts.append(t)
+    return texts
+
+
+def _ocr_pdf_page(path, index):
+    """Render one PDF page and read it (scanned PDFs, slides exported as images)."""
+    import ocr
+
+    if not ocr.available():
+        return ""
+    try:
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(path)
+        try:
+            img = pdf[index].render(scale=2).to_pil()
+        finally:
+            pdf.close()
+        return ocr.image_text(img)
+    except Exception as e:
+        print(f"[ocr] page {index + 1} of {os.path.basename(path)}: {e}")
+        return ""
+
+
 def _first_line_title(text):
     for line in text.splitlines():
         line = line.strip()
@@ -105,7 +158,9 @@ def _extract(path):
     if low.endswith(".pptx"):
         from pptx import Presentation
 
-        for i, slide in enumerate(Presentation(path).slides, 1):
+        prs = Presentation(path)
+        slide_area = (prs.slide_width or 0) * (prs.slide_height or 0)
+        for i, slide in enumerate(prs.slides, 1):
             title = ""
             try:
                 if slide.shapes.title is not None and slide.shapes.title.has_text_frame:
@@ -120,6 +175,8 @@ def _extract(path):
                         parts.append("Speaker notes: " + notes)
             except Exception:
                 pass                                   # odd notes page: the slide text is still good
+            if sum(len(p.split()) for p in parts) < OCR_BELOW_WORDS:
+                parts += [f"(Text read from a picture on the slide) {t}" for t in _ocr_pictures(slide, slide_area)]
             text = "\n".join(p for p in parts if p and p.strip())
             yield f"slide {i}", title or _first_line_title(text), text
     elif low.endswith(".pdf"):
@@ -127,6 +184,10 @@ def _extract(path):
 
         for i, page in enumerate(PdfReader(path).pages, 1):
             text = page.extract_text() or ""
+            if len(text.split()) < 15:                 # scanned page / slide saved as an image
+                seen = _ocr_pdf_page(path, i - 1)
+                if len(seen.split()) > len(text.split()):
+                    text = seen
             yield f"page {i}", _first_line_title(text), text
     elif low.endswith(".docx"):
         from docx import Document
@@ -160,6 +221,17 @@ def _chunk(text, size=220, overlap=40):
     return [" ".join(words[i:i + size]) for i in range(0, len(words), step)]
 
 
+def file_id(path):
+    """Short stable id of a file, used in slide-preview URLs instead of the raw path."""
+    return hashlib.md5(os.path.normcase(os.path.abspath(path)).encode()).hexdigest()[:12]
+
+
+def path_for_id(fid):
+    with _lock:
+        r = _collection().get(where={"fid": fid}, limit=1, include=["metadatas"])
+    return r["metadatas"][0]["path"] if r["metadatas"] else None
+
+
 def _embed_text(name, title, text):
     stem = os.path.splitext(name)[0]
     head = f"{stem} - {title}" if title else stem
@@ -178,7 +250,7 @@ def ingest(path, name, folder_id="", max_chunks=None):
         for c in pieces:
             docs.append(c)
             embed_in.append(_embed_text(name, title, c))
-            metas.append({"source": f"{name}, {loc}", "title": title[:120], "path": abspath,
+            metas.append({"source": f"{name}, {loc}", "title": title[:120], "path": abspath, "fid": file_id(abspath),
                           "folder": folder_id or "", "idx": len(docs) - 1})
             ids.append(hashlib.md5(f"{abspath}{loc}{len(docs)}{c}".encode()).hexdigest())
     STATS[abspath] = {"units": units, "empty": empty}

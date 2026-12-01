@@ -13,6 +13,29 @@ import httpx
 LLAMA_BASE = os.environ.get("LLAMA_URL", "http://127.0.0.1:8080")
 SOLVER_BASE = os.environ.get("SOLVER_URL", "http://127.0.0.1:8081")
 _solver = {"t": 0.0, "up": False}
+OLD_NAMES = ("Sparky",)   # the persona model was fine-tuned under this name; replies are rewritten to the current one
+
+
+class _Renamer:
+    """Swaps an old assistant name for the current one in a token stream (names can arrive split: 'Spar' + 'ky')."""
+
+    def __init__(self, new):
+        self.new, self.buf = new, ""
+        self.old = [o for o in OLD_NAMES if o != new]
+
+    def feed(self, piece):
+        if not self.old:
+            return piece
+        self.buf += piece
+        for o in self.old:
+            self.buf = self.buf.replace(o, self.new)
+        keep = max((k for o in self.old for k in range(1, len(o)) if self.buf.endswith(o[:k])), default=0)
+        out, self.buf = self.buf[:len(self.buf) - keep], self.buf[len(self.buf) - keep:]
+        return out
+
+    def flush(self):
+        out, self.buf = self.buf, ""
+        return out
 
 
 async def _alive(base: str) -> bool:
@@ -35,6 +58,8 @@ async def solver_alive() -> bool:
 
 async def stream_reply(messages, max_tokens=256, temperature=0.7, solver=False):
     """Yields (token_text, ttft_seconds, token_count, elapsed_seconds)."""
+    import persona_prompt
+    rename = _Renamer(persona_prompt.NAME)
     base = SOLVER_BASE if (solver and await solver_alive()) else LLAMA_BASE
     start = time.perf_counter()
     first = None
@@ -65,4 +90,9 @@ async def stream_reply(messages, max_tokens=256, temperature=0.7, solver=False):
                 if first is None:
                     first = now
                 n += 1
-                yield piece, first, n, now
+                piece = rename.feed(piece)
+                if piece:
+                    yield piece, first, n, now
+    tail = rename.flush()
+    if tail:
+        yield tail, first or 0.0, n, time.perf_counter() - start

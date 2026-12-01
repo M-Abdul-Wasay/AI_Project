@@ -7,7 +7,7 @@ import os
 import re
 
 _PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "persona.json")
-DEFAULT_NAME = "Sparky"
+DEFAULT_NAME = "Ilm"
 
 
 def _load_name():

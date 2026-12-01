@@ -34,6 +34,7 @@ from pydantic import BaseModel
 import chat_logic
 import memory
 import persona_prompt as pp
+import slide_images
 import tools
 import user_memory
 from llm import llm_alive, solver_alive, stream_reply
@@ -230,6 +231,23 @@ def _notes_block(hits, budget=NOTES_WORD_BUDGET):
     return "\n\n".join(out)
 
 
+def _slide_refs(hits, focus):
+    """What the widget needs to open cited slides: which file + slide number each source is."""
+    if rag is None:
+        return {}
+    slides, seen = [], set()
+    for h in hits:
+        mm = re.search(r"^(.*), (?:slide|page) (\d+)$", h["source"])
+        if mm and h.get("path") and h["source"] not in seen:
+            seen.add(h["source"])
+            slides.append({"source": h["source"], "file": mm.group(1), "num": int(mm.group(2)),
+                           "fid": rag.file_id(h["path"])})
+    refs = {"slides": slides}
+    if focus:
+        refs["focus_file"] = {"name": focus["name"], "fid": rag.file_id(focus["path"])}
+    return refs
+
+
 def _history(sid, with_notes):
     """Recent turns. When slides are attached, keep history short so the slides get the context space."""
     turns = get_context(sid, n_turns=3 if with_notes else 6)
@@ -420,7 +438,7 @@ async def _file_session(m, focus, walk, solve):
     chunks = await asyncio.to_thread(rag.file_chunks, focus["path"])
     mode = "walk+solve" if (walk and solve) else "solve" if solve else "walkthrough"
     done = {"done": True, "sources": [focus["name"]], "matches": [], "mode": mode,
-            "focus": focus["name"], "solver": await solver_alive()}
+            "focus": focus["name"], "solver": await solver_alive(), **_slide_refs([], focus)}
     if not chunks:
         yield sse({"token": "I couldn't find any readable text in that file. It may be made of pictures."})
         yield sse({**done, "stats": _empty_stats(), "parts": 0})
@@ -446,7 +464,8 @@ KIND_TITLES = {"notes": "Study notes", "solutions": "Solutions", "quiz": "Quiz",
 async def _doc_session(m, focus, req):
     """Make a file: the model writes the content, tools.write_file saves it into the outputs folder."""
     fmt, kind = req["fmt"], req["kind"]
-    done = {"done": True, "sources": [], "matches": [], "mode": "file", "focus": focus["name"] if focus else None}
+    done = {"done": True, "sources": [], "matches": [], "mode": "file", "focus": focus["name"] if focus else None,
+            **_slide_refs([], focus)}
     acc, start = _new_acc()
 
     use_last = req["wants_last"] or (focus is None and chat_logic.refers_to_last_reply(m.text))
@@ -531,6 +550,7 @@ async def _answer(m, uid, hits, mode, focus):
         "mode": mode,
         "focus": focus["name"] if focus else None,
         "solver": use_solver,
+        **_slide_refs(hits, focus),
         **({"prompt": system + "\n\n--------\n" + user_msg} if m.debug else {}),
     })
 
@@ -591,6 +611,42 @@ def reset_chat(session_id: str):
     FOCUS.pop(session_id, None)
     LAST_REPLY.pop(session_id, None)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- slide previews
+def _file_for(fid):
+    _need_indexer()
+    path = rag.path_for_id(fid)
+    if not path or not os.path.isfile(path):
+        raise HTTPException(404, "That file is not in your library any more.")
+    return path
+
+
+@app.get("/slide/{fid}/{num}/info")
+async def slide_info(fid: str, num: int):
+    """Text + title of one slide/page, how many there are, and whether a picture can be shown."""
+    path = await asyncio.to_thread(_file_for, fid)
+    chunks = await asyncio.to_thread(rag.file_chunks, path)
+    nums = sorted({c["num"] for c in chunks if c.get("num")})
+    here = [c for c in chunks if c.get("num") == num]
+    kind = "page" if path.lower().endswith(".pdf") else "slide"
+    return {
+        "file": os.path.basename(path), "fid": fid, "num": num, "kind": kind,
+        "count": max(nums) if nums else 0,
+        "title": here[0]["title"] if here else "",
+        "text": "\n\n".join(c["text"] for c in here),
+        "image": path.lower().endswith(".pdf") or (path.lower().endswith(".pptx") and slide_images.can_render()),
+    }
+
+
+@app.get("/slide/{fid}/{num}.png")
+async def slide_png(fid: str, num: int):
+    """Picture of one slide/page (rendered once, then cached). First open of a big deck takes a few seconds."""
+    path = await asyncio.to_thread(_file_for, fid)
+    png = await asyncio.to_thread(slide_images.render, path, num)
+    if not png:
+        raise HTTPException(404, "This slide can't be shown as a picture on this PC.")
+    return FileResponse(png, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
 
 # ---------------------------------------------------------------- assistant name
