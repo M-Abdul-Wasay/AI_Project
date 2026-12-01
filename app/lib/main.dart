@@ -1,7 +1,34 @@
 import 'package:flutter/material.dart';
-import 'package:app/screens/chat_screen.dart';
+import 'package:screen_retriever/screen_retriever.dart';
+import 'package:window_manager/window_manager.dart';
+import 'package:app/screen/chat_screen.dart';
+import 'package:app/theme/ilm_theme.dart';
+import 'package:app/widgets/expandable_corner_widget.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await windowManager.ensureInitialized();
+
+  const collapsedSize = Size(64, 64);
+  final display = await screenRetriever.getPrimaryDisplay();
+  final topRight = Offset(display.size.width - collapsedSize.width - 16, 16);
+
+  const windowOptions = WindowOptions(
+    size: collapsedSize,
+    alwaysOnTop: true,
+    backgroundColor: Colors.transparent,
+    skipTaskbar: false,
+    titleBarStyle: TitleBarStyle.hidden,
+    windowButtonVisibility: false,
+  );
+
+  await windowManager.waitUntilReadyToShow(windowOptions, () async {
+    await windowManager.setAsFrameless();
+    await windowManager.setResizable(false);
+    await windowManager.setPosition(topRight);
+    await windowManager.show();
+  });
+
   runApp(const IlmApp());
 }
 
@@ -13,19 +40,14 @@ class IlmApp extends StatelessWidget {
     return MaterialApp(
       title: 'Ilm',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF3F51B5)),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3F51B5),
-          brightness: Brightness.dark,
+      theme: buildIlmTheme(),
+      home: const Scaffold(
+        backgroundColor: Colors.transparent,
+        body: ExpandableCornerWidget(
+          title: 'Ilm',
+          child: ChatScreen(),
         ),
       ),
-      home: const ChatScreen(),
     );
   }
 }

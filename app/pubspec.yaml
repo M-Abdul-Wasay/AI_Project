@@ -36,6 +36,8 @@ dependencies:
   cupertino_icons: ^2.0.0
   http: ^1.6.0
   uuid: ^4.6.0
+  window_manager: ^0.5.2
+  screen_retriever: ^0.2.2
 
 dev_dependencies:
   flutter_test:
@@ -58,6 +60,8 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/ilm-mark.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:
