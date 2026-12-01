@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ilm - AI that works where the internet doesn't</title>
+  <link rel="icon" href="assets/favicon.png">
+  <style>
+    :root { --navy:#0E1530; --slate:#4B5675; --muted:#8A94AB; --line:#DCE2F0; --blue:#3B5BFF; --teal:#0EA5A0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; overflow-x: hidden; color: var(--navy);
+           font-family: "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased;
+           background: linear-gradient(160deg, #EEF3F9 0%, #E2F1F3 45%, #D3EDEA 100%); }
+    .orb { position: fixed; z-index: -1; border-radius: 50%; pointer-events: none;
+           background: radial-gradient(circle, rgba(184,198,255,.9) 0%, rgba(199,210,254,.6) 60%, rgba(199,210,254,0) 71%); }
+    .orb.a { width: 74vw; height: 74vw; max-width: 980px; max-height: 980px; right: -16vw; top: -18vw; }
+    .orb.b { width: 46vw; height: 46vw; left: -20vw; bottom: -26vw; opacity: .55; }
+    main { max-width: 1180px; margin: 0 auto; padding: 9vh 6vw 140px; }
+    .hero { display: grid; grid-template-columns: 1.05fr .95fr; align-items: center; gap: 4vw; min-height: 72vh; }
+    .eyebrow { font-size: 13px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; color: var(--slate); }
+    .lockup { display: flex; align-items: center; gap: 22px; margin: 26px 0 34px; }
+    .lockup img { width: 118px; height: auto; }
+    .lockup h1 { margin: 0; font-size: clamp(84px, 11vw, 150px); line-height: .9; font-weight: 600; letter-spacing: -.035em; }
+    .tagline { font-size: clamp(22px, 2.4vw, 32px); margin: 0 0 40px; font-weight: 400; letter-spacing: -.005em; }
+    .pills { display: flex; flex-wrap: wrap; gap: 12px; }
+    .pill { padding: 9px 20px; border-radius: 999px; border: 1px solid #C9D3E2; background: rgba(255,255,255,.35);
+            font-size: 13px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: #3A4664; }
+    .pill.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .art { position: relative; display: grid; place-items: center; }
+    .art img { width: min(440px, 100%); filter: drop-shadow(0 40px 50px rgba(27,42,91,.35)); transform: rotate(-4deg);
+               animation: float 7s ease-in-out infinite; }
+    @keyframes float { 50% { transform: rotate(-4deg) translateY(-12px); } }
+    h2 { font-size: 44px; line-height: 1.08; margin: 0 0 10px; font-weight: 600; letter-spacing: -.02em; }
+    .sub { color: var(--slate); font-size: 18px; margin: 0 0 34px; }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .card { background: #fff; border-radius: 8px; padding: 26px 28px; box-shadow: 0 10px 30px -14px rgba(27,42,91,.3); }
+    .card .n { font-size: 13px; font-weight: 600; letter-spacing: .14em; color: var(--muted); }
+    .card h3 { font-size: 23px; margin: 10px 0 6px; font-weight: 600; }
+    .card p { margin: 0; color: var(--slate); font-size: 16px; line-height: 1.5; }
+    .card code { font-size: 14px; background: #F1F4FB; padding: 1px 6px; border-radius: 5px; color: #1B2A5B; }
+    .try { margin-top: 26px; color: var(--slate); font-size: 15px; }
+    .try b { color: var(--teal); font-size: 12px; letter-spacing: .18em; margin-right: 10px; }
+    @media (max-width: 860px) {
+      .hero { grid-template-columns: 1fr; min-height: 0; }
+      .art { order: -1; } .art img { width: 62vw; }
+      .cards { grid-template-columns: 1fr; }
+      .lockup img { width: 80px; }
+    }
+    @media (prefers-reduced-motion: reduce) { .art img { animation: none; } }
+  </style>
+</head>
+<body>
+  <div class="orb a"></div><div class="orb b"></div>
+  <main>
+    <section class="hero">
+      <div>
+        <div class="eyebrow">Offline study assistant</div>
+        <div class="lockup"><img src="assets/ilm-mark.png" alt=""><h1>ilm</h1></div>
+        <p class="tagline">AI that works where the internet doesn't.</p>
+        <div class="pills"><span class="pill">Runs offline</span><span class="pill">CPU-only</span><span class="pill on">Slide-level RAG</span></div>
+      </div>
+      <div class="art"><img src="assets/ilm-chip.png" alt="ilm offline inference chip"></div>
+    </section>
+
+    <section>
+      <div class="eyebrow">How it works</div>
+      <h2>Three steps.</h2>
+      <p class="sub">Your slides stay on your laptop. Answers point to the exact slide.</p>
+      <div class="cards">
+        <div class="card"><div class="n">01</div><h3>Download</h3><p>The Chrome extension pulls your course files from LMS into <code>Downloads/NUST Moodle</code>.</p></div>
+        <div class="card"><div class="n">02</div><h3>Learn</h3><p>ilm reads every slide in the background, titles and tables included.</p></div>
+        <div class="card"><div class="n">03</div><h3>Ask</h3><p>Click the ilm logo in the corner. Explanations, solved examples, notes and quizzes.</p></div>
+      </div>
+      <p class="try"><b>TRY</b>"explain slide 7" · "solve the practice questions" · "make notes from lecture 5 as docx"</p>
+    </section>
+  </main>
+  <script src="ilm-widget.js"></script>
+</body>
+</html>

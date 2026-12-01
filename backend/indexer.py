@@ -38,7 +38,7 @@ DEFAULT_CFG = {
 }
 
 # Bump this whenever the way files are READ improves: every file is then re-learned once automatically.
-EXTRACTOR_VERSION = "2"
+EXTRACTOR_VERSION = "3"
 
 STOP = threading.Event()
 PROGRESS = {}                     # folder_id -> live status dict

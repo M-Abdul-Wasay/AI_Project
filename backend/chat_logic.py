@@ -139,3 +139,29 @@ def is_smalltalk(text):
 def refers_to_last_reply(text):
     """'make this into a docx', 'a document of that'  (NOT 'a file that reverses a string')"""
     return bool(REFERS_LAST.search(text))
+
+
+SLIDE_REF = re.compile(
+    r"\b(?:slides?|pages?|pg|sl)\s*(?:no\.?|number|#)?\s*(\d{1,3})((?:\s*(?:-|to|,|and|&)\s*\d{1,3})*)",
+    re.I,
+)
+
+
+def slide_numbers(text, limit=6):
+    """'explain slide 5' -> [5];  'slides 3-5' -> [3, 4, 5];  'page 2 and 7' -> [2, 7]."""
+    out = []
+    for m in SLIDE_REF.finditer(text):
+        first = int(m.group(1))
+        out.append(first)
+        rest = m.group(2) or ""
+        rng = re.match(r"\s*(?:-|to)\s*(\d{1,3})", rest)
+        if rng:
+            last = int(rng.group(1))
+            if first < last <= first + limit:
+                out.extend(range(first + 1, last + 1))
+        out.extend(int(n) for n in re.findall(r"(?:,|and|&)\s*(\d{1,3})", rest))
+    seen = []
+    for n in out:
+        if n not in seen:
+            seen.append(n)
+    return seen[:limit]

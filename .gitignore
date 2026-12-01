@@ -6,3 +6,5 @@ outputs/
 __pycache__/
 app/build/
 .dart_tool/
+logs/
+backend/uploads/
