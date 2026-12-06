@@ -111,10 +111,10 @@ def setup():
 
 def ensure_env():
     """Use .venv automatically, so `py ilm.py` works from any terminal."""
-    if _has_core_packages():
-        return
     if os.path.exists(VENV_PY) and os.path.abspath(sys.executable).lower() != os.path.abspath(VENV_PY).lower():
         sys.exit(subprocess.call([VENV_PY, os.path.abspath(__file__)] + sys.argv[1:]))
+    if _has_core_packages():
+        return
     say("backend packages are missing. Run this once:   py ilm.py --setup")
     sys.exit(1)
 

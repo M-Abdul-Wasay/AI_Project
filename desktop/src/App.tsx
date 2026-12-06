@@ -334,6 +334,14 @@ function App() {
     if (container) container.scrollTop = container.scrollHeight
   }, [messages])
 
+  useEffect(() => {
+    const textarea = inputRef.current
+    if (!textarea) return
+    textarea.style.height = 'auto'
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 108)}px`
+    textarea.style.overflowY = textarea.scrollHeight > 108 ? 'auto' : 'hidden'
+  }, [draft])
+
   const expand = async () => {
     if (expanded) return
     if (transitionTimer.current !== undefined) {
@@ -658,7 +666,7 @@ function App() {
                 <span className="brand-mark">
                   <img src="/ilm-mark.png" alt="" />
                 </span>
-                <span className="brand-title">Ilm</span>
+                <span className="brand-title">ilm</span>
               </div>
               <button
                 className="icon-button close-button"
@@ -844,33 +852,51 @@ function App() {
               </div>
             </div>
 
-            <div className="message-list" ref={messagesRef}>
+            <div
+              className="message-list"
+              ref={messagesRef}
+              role="region"
+              aria-label="Conversation"
+            >
               {messages.length === 0 ? (
                 <div className="welcome">
                   <div className="welcome-content">
-                    <h1>What are you working on?</h1>
-                    <p>Choose a file above, or ask about a topic.</p>
-                    <div className="suggestions">
-                      <button type="button" onClick={() => void send("What's in my latest lecture slides?")}>
-                        Summarize recent slides
+                    <h1>Make sense of your lectures.</h1>
+                    <p>Ask a question about the files you’ve selected.</p>
+                    <div
+                      className="suggestions"
+                      role="group"
+                      aria-label="Suggested prompts"
+                    >
+                      <button
+                        className="suggestion-card"
+                        type="button"
+                        onClick={() => void send("What's in my latest lecture slides?")}
+                      >
+                        <span className="suggestion-copy"><strong>Summarize recent slides</strong></span>
+                        <ChevronRight className="suggestion-arrow" size={16} />
                       </button>
                       <button
+                        className="suggestion-card"
                         type="button"
                         onClick={() => {
                           setDraft('Explain slide 5 of ')
                           inputRef.current?.focus()
                         }}
                       >
-                        Explain a slide
+                        <span className="suggestion-copy"><strong>Explain a slide</strong></span>
+                        <ChevronRight className="suggestion-arrow" size={16} />
                       </button>
                       <button
+                        className="suggestion-card"
                         type="button"
                         onClick={() => {
                           setDraft('Quiz me on ')
                           inputRef.current?.focus()
                         }}
                       >
-                        Quiz me
+                        <span className="suggestion-copy"><strong>Quiz me</strong></span>
+                        <ChevronRight className="suggestion-arrow" size={16} />
                       </button>
                     </div>
                   </div>
@@ -879,7 +905,7 @@ function App() {
                 <div className="conversation">
                   {messages.map((message) => (
                     <article
-                      className={`message ${message.role}`}
+                      className={`message ${message.role}${message.pending ? ' pending' : ''}`}
                       key={message.id}
                     >
                       {message.role === 'assistant' && (
@@ -893,7 +919,7 @@ function App() {
                         ) : (
                           <>
                             {message.pending && !message.text && (
-                              <div className="thinking">
+                              <div className="thinking" role="status">
                                 <LoaderCircle size={15} className="spin" />
                                 <span>
                                   {message.progress
@@ -952,6 +978,7 @@ function App() {
                                   <button
                                     type="button"
                                     key={`${reference.fid}-${reference.num}`}
+                                    aria-label={`Open ${reference.file}, slide ${reference.num}`}
                                     onClick={() => void openSlide(reference)}
                                   >
                                     {reference.file} · Slide {reference.num}
@@ -996,8 +1023,8 @@ function App() {
                   ref={inputRef}
                   value={draft}
                   rows={1}
-                  placeholder="Write a message..."
-                  aria-label="Message"
+                  placeholder="Ask about your files..."
+                  aria-label="Message. Press Enter to send, Shift plus Enter for a new line."
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={onComposerKeyDown}
                 />

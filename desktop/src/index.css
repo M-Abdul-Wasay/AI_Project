@@ -1,5 +1,5 @@
 :root {
-  font-family: "Segoe UI", Inter, system-ui, sans-serif;
+  font-family: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
   color: #0e1530;
   background: transparent;
   font-synthesis: none;
@@ -8,18 +8,18 @@
   -moz-osx-font-smoothing: grayscale;
   font-optical-sizing: auto;
 
-  --ink: #0e1530;
-  --slate: #4b5675;
-  --muted: #8a94ab;
-  --subtle: #9aa4b8;
-  --line: #dce2f0;
-  --line-strong: #e8ecf5;
+  --ink: #1a2033;
+  --slate: #515c70;
+  --muted: #7e8797;
+  --subtle: #969eab;
+  --line: #e2e4e9;
+  --line-strong: #eaebef;
   --surface: #ffffff;
-  --surface-soft: #f1f4fb;
-  --canvas: #f6f7f9;
-  --blue: #3b5bff;
-  --blue-soft: #dde4ff;
-  --teal: #0ea5a0;
+  --surface-soft: #f1f2f5;
+  --canvas: #f7f7f4;
+  --blue: #455bb5;
+  --blue-soft: #e9edfb;
+  --teal: #3b8278;
   --danger: #c64f58;
 }
 

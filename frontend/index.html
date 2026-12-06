@@ -3,77 +3,437 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ilm - AI that works where the internet doesn't</title>
+  <meta name="theme-color" content="#f5f7fb">
+  <meta name="description" content="Meet ilm, your offline study assistant. Ask questions about your lecture slides and get answers grounded in the material you already have.">
+  <title>ilm — Your study material, understood</title>
   <link rel="icon" href="assets/favicon.png">
   <style>
-    :root { --navy:#0E1530; --slate:#4B5675; --muted:#8A94AB; --line:#DCE2F0; --blue:#3B5BFF; --teal:#0EA5A0; }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; overflow-x: hidden; color: var(--navy);
-           font-family: "Segoe UI", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased;
-           background: linear-gradient(160deg, #EEF3F9 0%, #E2F1F3 45%, #D3EDEA 100%); }
-    .orb { position: fixed; z-index: -1; border-radius: 50%; pointer-events: none;
-           background: radial-gradient(circle, rgba(184,198,255,.9) 0%, rgba(199,210,254,.6) 60%, rgba(199,210,254,0) 71%); }
-    .orb.a { width: 74vw; height: 74vw; max-width: 980px; max-height: 980px; right: -16vw; top: -18vw; }
-    .orb.b { width: 46vw; height: 46vw; left: -20vw; bottom: -26vw; opacity: .55; }
-    main { max-width: 1180px; margin: 0 auto; padding: 9vh 6vw 140px; }
-    .hero { display: grid; grid-template-columns: 1.05fr .95fr; align-items: center; gap: 4vw; min-height: 72vh; }
-    .eyebrow { font-size: 13px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; color: var(--slate); }
-    .lockup { display: flex; align-items: center; gap: 22px; margin: 26px 0 34px; }
-    .lockup img { width: 118px; height: auto; }
-    .lockup h1 { margin: 0; font-size: clamp(84px, 11vw, 150px); line-height: .9; font-weight: 600; letter-spacing: -.035em; }
-    .tagline { font-size: clamp(22px, 2.4vw, 32px); margin: 0 0 40px; font-weight: 400; letter-spacing: -.005em; }
-    .pills { display: flex; flex-wrap: wrap; gap: 12px; }
-    .pill { padding: 9px 20px; border-radius: 999px; border: 1px solid #C9D3E2; background: rgba(255,255,255,.35);
-            font-size: 13px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: #3A4664; }
-    .pill.on { background: var(--blue); border-color: var(--blue); color: #fff; }
-    .art { position: relative; display: grid; place-items: center; }
-    .art img { width: min(440px, 100%); filter: drop-shadow(0 40px 50px rgba(27,42,91,.35)); transform: rotate(-4deg);
-               animation: float 7s ease-in-out infinite; }
-    @keyframes float { 50% { transform: rotate(-4deg) translateY(-12px); } }
-    h2 { font-size: 44px; line-height: 1.08; margin: 0 0 10px; font-weight: 600; letter-spacing: -.02em; }
-    .sub { color: var(--slate); font-size: 18px; margin: 0 0 34px; }
-    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-    .card { background: #fff; border-radius: 8px; padding: 26px 28px; box-shadow: 0 10px 30px -14px rgba(27,42,91,.3); }
-    .card .n { font-size: 13px; font-weight: 600; letter-spacing: .14em; color: var(--muted); }
-    .card h3 { font-size: 23px; margin: 10px 0 6px; font-weight: 600; }
-    .card p { margin: 0; color: var(--slate); font-size: 16px; line-height: 1.5; }
-    .card code { font-size: 14px; background: #F1F4FB; padding: 1px 6px; border-radius: 5px; color: #1B2A5B; }
-    .try { margin-top: 26px; color: var(--slate); font-size: 15px; }
-    .try b { color: var(--teal); font-size: 12px; letter-spacing: .18em; margin-right: 10px; }
-    @media (max-width: 860px) {
-      .hero { grid-template-columns: 1fr; min-height: 0; }
-      .art { order: -1; } .art img { width: 62vw; }
-      .cards { grid-template-columns: 1fr; }
-      .lockup img { width: 80px; }
+    :root {
+      color-scheme: light;
+      --ink: #101936;
+      --slate: #53617e;
+      --muted: #7885a0;
+      --line: #e2e7f0;
+      --blue: #405cff;
+      --blue-dark: #3049df;
+      --teal: #0c8c88;
+      --paper: #fff;
+      --canvas: #f5f7fb;
+      --shadow: 0 24px 70px -38px rgb(23 39 85 / 36%);
+      font-family: Inter, "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
     }
-    @media (prefers-reduced-motion: reduce) { .art img { animation: none; } }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 96px; }
+    body {
+      min-width: 320px;
+      margin: 0;
+      overflow-x: hidden;
+      color: var(--ink);
+      background:
+        radial-gradient(ellipse at 82% 10%, rgb(200 210 255 / 54%), transparent 31rem),
+        radial-gradient(ellipse at 8% 52%, rgb(205 239 233 / 44%), transparent 30rem),
+        var(--canvas);
+    }
+    a { color: inherit; }
+    button, a { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, a:focus-visible {
+      outline: 3px solid rgb(64 92 255 / 62%);
+      outline-offset: 4px;
+    }
+    .wrap { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
+
+    .site-header {
+      position: sticky;
+      z-index: 5;
+      top: 0;
+      border-bottom: 1px solid rgb(226 231 240 / 75%);
+      background: rgb(245 247 251 / 82%);
+      backdrop-filter: blur(18px);
+    }
+    .nav {
+      display: flex;
+      min-height: 76px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
+    .brand img { width: 31px; height: 36px; object-fit: contain; }
+    .brand span { font-size: 23px; font-weight: 720; letter-spacing: -.055em; }
+    .nav-links { display: flex; align-items: center; gap: 30px; }
+    .nav-links a {
+      color: var(--slate);
+      font-size: 14px;
+      font-weight: 550;
+      text-decoration: none;
+      transition: color .18s ease;
+    }
+    .nav-links a:hover { color: var(--blue); }
+    .nav-links .nav-cta { color: var(--blue); font-weight: 650; }
+
+    .hero {
+      display: grid;
+      min-height: 620px;
+      grid-template-columns: 1.02fr .98fr;
+      align-items: center;
+      gap: 34px;
+      padding-block: 62px 76px;
+    }
+    .hero-copy { position: relative; z-index: 1; }
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--teal);
+      font-size: 12px;
+      font-weight: 750;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+    }
+    .kicker::before {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 0 4px rgb(12 140 136 / 11%);
+      content: "";
+    }
+    h1 {
+      max-width: 620px;
+      margin: 24px 0 19px;
+      font-size: clamp(48px, 6.5vw, 76px);
+      font-weight: 680;
+      letter-spacing: -.067em;
+      line-height: .99;
+    }
+    h1 span { color: var(--blue); }
+    .hero-copy > p {
+      max-width: 490px;
+      margin: 0;
+      color: var(--slate);
+      font-size: clamp(17px, 1.75vw, 20px);
+      line-height: 1.65;
+    }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 13px; margin-top: 31px; }
+    .button {
+      display: inline-flex;
+      min-height: 49px;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 0 19px;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 650;
+      text-decoration: none;
+      transition: transform .18s ease, box-shadow .18s ease, background .18s ease;
+    }
+    .button:hover { transform: translateY(-2px); }
+    .button-primary {
+      color: #fff;
+      background: var(--blue);
+      box-shadow: 0 10px 24px -12px rgb(64 92 255 / 78%);
+    }
+    .button-primary:hover { background: var(--blue-dark); box-shadow: 0 14px 28px -12px rgb(64 92 255 / 70%); }
+    .button-secondary { border-color: var(--line); color: var(--ink); background: rgb(255 255 255 / 70%); }
+    .button-secondary:hover { background: #fff; }
+    .button svg { width: 17px; height: 17px; }
+    .trust-row { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 28px; }
+    .trust-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 11px;
+      border: 1px solid rgb(219 226 239 / 90%);
+      border-radius: 999px;
+      color: #43506e;
+      background: rgb(255 255 255 / 58%);
+      font-size: 12px;
+      font-weight: 620;
+    }
+    .trust-pill svg { width: 14px; height: 14px; color: var(--teal); }
+
+    .hero-art {
+      position: relative;
+      display: grid;
+      min-height: 440px;
+      place-items: center;
+      isolation: isolate;
+    }
+    .hero-art::before {
+      position: absolute;
+      z-index: -1;
+      width: min(92%, 430px);
+      aspect-ratio: 1;
+      border: 1px solid rgb(255 255 255 / 82%);
+      border-radius: 50%;
+      background:
+        radial-gradient(circle at 45% 44%, rgb(255 255 255 / 92%), rgb(232 237 255 / 55%) 51%, rgb(207 231 231 / 24%) 72%, transparent 73%);
+      box-shadow: inset 0 0 60px rgb(255 255 255 / 58%), 0 20px 70px -45px rgb(30 45 94 / 36%);
+      content: "";
+    }
+    .hero-art img {
+      width: min(100%, 440px);
+      height: auto;
+      filter: drop-shadow(0 28px 30px rgb(27 42 91 / 22%));
+      animation: float 7s ease-in-out infinite;
+    }
+    .art-note {
+      position: absolute;
+      right: 2%;
+      bottom: 8%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 15px;
+      border: 1px solid rgb(226 231 240 / 86%);
+      border-radius: 14px;
+      background: rgb(255 255 255 / 88%);
+      box-shadow: var(--shadow);
+      color: var(--slate);
+      font-size: 12px;
+      font-weight: 600;
+      backdrop-filter: blur(12px);
+    }
+    .art-note svg { width: 17px; height: 17px; color: var(--blue); }
+    @keyframes float { 50% { transform: translateY(-10px) rotate(-2deg); } }
+
+    .section { padding-block: 66px 84px; }
+    .section-heading { max-width: 640px; margin-bottom: 30px; }
+    .section-heading .kicker { margin-bottom: 14px; }
+    h2 {
+      margin: 0;
+      font-size: clamp(32px, 4vw, 46px);
+      font-weight: 670;
+      letter-spacing: -.052em;
+      line-height: 1.08;
+    }
+    .section-heading p { margin: 12px 0 0; color: var(--slate); font-size: 16px; line-height: 1.65; }
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .step {
+      position: relative;
+      min-height: 220px;
+      padding: 25px 25px 23px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: rgb(255 255 255 / 80%);
+      box-shadow: 0 12px 34px -28px rgb(24 39 83 / 36%);
+      transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
+    }
+    .step:hover { transform: translateY(-4px); border-color: #cbd4f5; box-shadow: var(--shadow); }
+    .step-number {
+      display: grid;
+      width: 39px;
+      height: 39px;
+      place-items: center;
+      border-radius: 12px;
+      color: var(--blue);
+      background: #edf0ff;
+      font-size: 13px;
+      font-weight: 760;
+    }
+    .step h3 { margin: 22px 0 8px; font-size: 19px; letter-spacing: -.025em; }
+    .step p { margin: 0; color: var(--slate); font-size: 14px; line-height: 1.65; }
+    code {
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: #263a86;
+      background: #f0f3ff;
+      font-size: .91em;
+    }
+    .examples {
+      display: grid;
+      grid-template-columns: .85fr 1.15fr;
+      align-items: center;
+      gap: 34px;
+      margin-block: 5px 82px;
+      padding: 32px;
+      border: 1px solid rgb(216 225 243 / 85%);
+      border-radius: 22px;
+      background: linear-gradient(120deg, rgb(232 237 255 / 76%), rgb(229 246 242 / 72%));
+    }
+    .examples h2 { font-size: clamp(27px, 3.2vw, 36px); }
+    .examples p { margin: 10px 0 0; color: var(--slate); font-size: 14px; line-height: 1.65; }
+    .prompt-list { display: grid; gap: 9px; }
+    .prompt {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 12px 14px;
+      border: 1px solid rgb(222 228 240 / 90%);
+      border-radius: 12px;
+      color: #35415f;
+      background: rgb(255 255 255 / 84%);
+      font-size: 13px;
+      font-weight: 560;
+    }
+    .prompt svg { width: 16px; height: 16px; flex: 0 0 auto; color: var(--teal); }
+    .footer {
+      padding-block: 22px 36px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .footer-brand { display: inline-flex; align-items: center; gap: 8px; color: var(--slate); font-weight: 650; }
+    .footer-brand img { width: 19px; height: 22px; object-fit: contain; }
+    .chat-hint { color: var(--slate); }
+    .chat-hint strong { color: var(--blue); }
+    .skip-link {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      z-index: 10;
+      padding: 10px 14px;
+      transform: translateY(-150%);
+      border-radius: 8px;
+      color: white;
+      background: var(--ink);
+    }
+    .skip-link:focus { transform: translateY(0); }
+
+    @media (max-width: 760px) {
+      .wrap { width: min(100% - 36px, 560px); }
+      .nav { min-height: 66px; }
+      .nav-links { gap: 18px; }
+      .nav-links a { font-size: 13px; }
+      .nav-links a:first-child { display: none; }
+      .hero { min-height: auto; grid-template-columns: 1fr; gap: 0; padding-block: 46px 52px; }
+      .hero-copy { order: 1; }
+      .hero-art { min-height: 300px; margin: -15px 0 12px; }
+      .hero-art img { width: min(75%, 330px); }
+      .hero-art::before { width: min(78%, 310px); }
+      .art-note { right: 3%; bottom: 1%; }
+      h1 { max-width: 550px; margin-top: 18px; font-size: clamp(47px, 11vw, 68px); }
+      .section { padding-block: 48px 58px; }
+      .steps { grid-template-columns: 1fr; gap: 11px; }
+      .step { min-height: 0; padding: 20px; }
+      .step h3 { margin-top: 15px; }
+      .examples { grid-template-columns: 1fr; gap: 20px; margin-bottom: 55px; padding: 24px 20px; }
+    }
+    @media (max-width: 440px) {
+      .wrap { width: calc(100% - 30px); }
+      .brand span { font-size: 21px; }
+      .nav-links { gap: 13px; }
+      .nav-links a { font-size: 12px; }
+      .hero-art { min-height: 250px; }
+      .art-note { right: 0; padding: 10px 12px; font-size: 11px; }
+      .actions { align-items: stretch; }
+      .button { min-height: 46px; padding-inline: 14px; font-size: 13px; }
+      .trust-row { gap: 7px; }
+      .trust-pill { padding: 7px 9px; font-size: 11px; }
+      .footer-inner { align-items: flex-start; flex-direction: column; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+    }
   </style>
 </head>
 <body>
-  <div class="orb a"></div><div class="orb b"></div>
-  <main>
-    <section class="hero">
-      <div>
-        <div class="eyebrow">Offline study assistant</div>
-        <div class="lockup"><img src="assets/ilm-mark.png" alt=""><h1>ilm</h1></div>
-        <p class="tagline">AI that works where the internet doesn't.</p>
-        <div class="pills"><span class="pill">Runs offline</span><span class="pill">CPU-only</span><span class="pill on">Slide-level RAG</span></div>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <nav class="nav wrap" aria-label="Main navigation">
+      <a class="brand" href="#" aria-label="ilm home">
+        <img src="assets/ilm-mark.png" alt="">
+        <span>ilm</span>
+      </a>
+      <div class="nav-links">
+        <a href="#how-it-works">How it works</a>
+        <a href="#examples">What you can ask</a>
+        <a class="nav-cta" href="#assistant">Try ilm <span aria-hidden="true">↗</span></a>
       </div>
-      <div class="art"><img src="assets/ilm-chip.png" alt="ilm offline inference chip"></div>
+    </nav>
+  </header>
+
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <div class="kicker">Your offline study assistant</div>
+        <h1 id="hero-title">Your study material, <span>understood.</span></h1>
+        <p>Ask questions about your lecture slides and get clear explanations grounded in the material you already have.</p>
+        <div class="actions">
+          <a class="button button-primary" href="#assistant">
+            Ask ilm
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+          </a>
+          <a class="button button-secondary" href="#how-it-works">See how it works</a>
+        </div>
+        <div class="trust-row" aria-label="Product features">
+          <span class="trust-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>Works offline</span>
+          <span class="trust-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 13h5"/></svg>Slide-level answers</span>
+          <span class="trust-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/><circle cx="12" cy="12" r="4"/></svg>CPU-friendly</span>
+        </div>
+      </div>
+      <div class="hero-art">
+        <img src="assets/ilm-chip.png" alt="Ilm's local AI inference chip">
+        <div class="art-note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h5"/></svg>
+          Answers linked to your slides
+        </div>
+      </div>
     </section>
 
-    <section>
-      <div class="eyebrow">How it works</div>
-      <h2>Three steps.</h2>
-      <p class="sub">Your slides stay on your laptop. Answers point to the exact slide.</p>
-      <div class="cards">
-        <div class="card"><div class="n">01</div><h3>Download</h3><p>The Chrome extension pulls your course files from LMS into <code>Downloads/NUST Moodle</code>.</p></div>
-        <div class="card"><div class="n">02</div><h3>Learn</h3><p>ilm reads every slide in the background, titles and tables included.</p></div>
-        <div class="card"><div class="n">03</div><h3>Ask</h3><p>Click the ilm logo in the corner. Explanations, solved examples, notes and quizzes.</p></div>
+    <section id="how-it-works" class="section" aria-labelledby="steps-title">
+      <div class="section-heading">
+        <div class="kicker">Simple by design</div>
+        <h2 id="steps-title">From lecture files to “aha.”</h2>
+        <p>Keep your study flow simple. ilm works with the course material you already downloaded.</p>
       </div>
-      <p class="try"><b>TRY</b>"explain slide 7" · "solve the practice questions" · "make notes from lecture 5 as docx"</p>
+      <div class="steps">
+        <article class="step">
+          <div class="step-number">01</div>
+          <h3>Bring your files</h3>
+          <p>Use the Chrome extension to download course files from your LMS into <code>Downloads/NUST Moodle</code>.</p>
+        </article>
+        <article class="step">
+          <div class="step-number">02</div>
+          <h3>Let ilm learn</h3>
+          <p>ilm reads your lecture material in the background, including slide titles and tables.</p>
+        </article>
+        <article class="step">
+          <div class="step-number">03</div>
+          <h3>Ask your question</h3>
+          <p>Ask for an explanation, solved example, study notes, or a quiz based on your material.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="examples" class="examples" aria-labelledby="examples-title">
+      <div>
+        <div class="kicker">A better way to study</div>
+        <h2 id="examples-title">Start with a question.</h2>
+        <p>Get unstuck, review a lecture, or turn your slides into useful revision material.</p>
+      </div>
+      <div class="prompt-list" aria-label="Example questions">
+        <div class="prompt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>Explain slide 7 in simple terms</div>
+        <div class="prompt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>Help me solve the practice questions</div>
+        <div class="prompt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>Make notes from lecture 5 as a DOCX</div>
+      </div>
     </section>
   </main>
+
+  <footer class="footer">
+    <div class="footer-inner wrap">
+      <span class="footer-brand"><img src="assets/ilm-mark.png" alt="">ilm · Study with clarity.</span>
+      <span id="assistant" class="chat-hint">Ready when you are — open the <strong>ilm chat button</strong> in the corner.</span>
+    </div>
+  </footer>
+
   <script src="ilm-widget.js"></script>
+  <script>
+    document.querySelectorAll('a[href="#assistant"]').forEach((link) => {
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        document.querySelector('.ilm-launch')?.click();
+      });
+    });
+  </script>
 </body>
 </html>
