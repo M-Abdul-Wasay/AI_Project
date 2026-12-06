@@ -1,23 +1,14 @@
-import 'dart:ui' show lerpDouble;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:screen_retriever/screen_retriever.dart';
+import 'package:flutter_acrylic/flutter_acrylic.dart' as acrylic;
 import 'package:window_manager/window_manager.dart';
+import 'package:app/theme/ilm_theme.dart';
 
-/// A floating assistant pinned to the TOP-RIGHT corner of the screen's usable area
-/// (the screen minus the taskbar). Tap the bubble and the real window grows out of the
-/// corner (top and right edges stay fixed); tap the close button and it shrinks back.
-///
-/// Why the old version missed the corner:
-///  * screen_retriever and window_manager both speak LOGICAL pixels, so multiplying by the
-///    Windows scale factor pushed the window 50-200 px away from the corner at 125%-200%.
-///  * a fixed "topOffset" was used instead of the real work area (taskbar-aware).
-///  * the window jumped to its final size first and only the card inside animated.
+const _windowChannel = MethodChannel('ilm/window');
+
 class ExpandableCornerWidget extends StatefulWidget {
-  /// Transparent margin around the card, inside the window. A window cannot paint outside
-  /// itself, so this is the room the shadow and the glow need. IlmWindow.setup() uses it too.
-  static const double windowPad = 20;
+  static const double windowPad = 12;
+  static const double defaultBubbleSize = 54;
 
   final Widget child;
   final String title;
@@ -25,8 +16,6 @@ class ExpandableCornerWidget extends StatefulWidget {
   final double expandedWidth;
   final double expandedHeight;
   final double bubbleSize;
-
-  /// Gap between the card and the top / right edge of the usable screen area.
   final double cornerMargin;
 
   const ExpandableCornerWidget({
@@ -36,7 +25,7 @@ class ExpandableCornerWidget extends StatefulWidget {
     this.logoAsset = 'assets/ilm-mark.png',
     this.expandedWidth = 420,
     this.expandedHeight = 600,
-    this.bubbleSize = 64,
+    this.bubbleSize = defaultBubbleSize,
     this.cornerMargin = 16,
   });
 
@@ -45,126 +34,90 @@ class ExpandableCornerWidget extends StatefulWidget {
 }
 
 class _ExpandableCornerWidgetState extends State<ExpandableCornerWidget>
-    with TickerProviderStateMixin, WindowListener {
-  static const double _pad = ExpandableCornerWidget.windowPad;
-
-  late final AnimationController _ctrl; // 0 = bubble, 1 = open panel
-  late final CurvedAnimation _size;
-  late final AnimationController _idle; // slow "breathing" of the collapsed bubble
-
-  // Where the card's top-right corner lives, in logical screen pixels.
-  double _anchorRight = 0;
-  double _anchorTop = 0;
-
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final CurvedAnimation _curve;
   bool _open = false;
-  bool _hover = false;
-  bool _pressed = false;
-
-  bool _pushing = false;
-  double? _pending;
+  bool _resizing = false;
 
   @override
   void initState() {
     super.initState();
-    windowManager.addListener(this);
-
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 460),
-      reverseDuration: const Duration(milliseconds: 320),
+      reverseDuration: const Duration(milliseconds: 300),
     );
-    _size = CurvedAnimation(
+    _curve = CurvedAnimation(
       parent: _ctrl,
       curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    )..addListener(_onSizeTick);
-
-    _idle = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2600),
-    )..repeat(reverse: true);
-
-    WidgetsBinding.instance.addPostFrameCallback((_) => _snapToCorner());
+      reverseCurve: Curves.easeInOutCubic,
+    );
   }
 
   @override
   void dispose() {
-    windowManager.removeListener(this);
-    _size.dispose();
+    _curve.dispose();
     _ctrl.dispose();
-    _idle.dispose();
     super.dispose();
   }
 
-  // ------------------------------------------------------------------ window placement
-  void _onSizeTick() => _pushBounds(_size.value);
-
-  /// The real window rectangle for animation progress t (0..1). The card's top and right
-  /// edges never move, so it always grows out of the corner.
-  Rect _rectFor(double t) {
-    final w = (lerpDouble(widget.bubbleSize, widget.expandedWidth, t)! + _pad * 2)
-        .roundToDouble();
-    final h = (lerpDouble(widget.bubbleSize, widget.expandedHeight, t)! + _pad * 2)
-        .roundToDouble();
-    final right = (_anchorRight + _pad).roundToDouble();
-    final top = (_anchorTop - _pad).roundToDouble();
-    return Rect.fromLTWH(right - w, top, w, h);
+  Future<void> _positionTopRight() async {
+    await _windowChannel.invokeMethod<void>('positionTopRight');
+    await acrylic.Window.setEffect(
+      effect: acrylic.WindowEffect.transparent,
+      color: Colors.transparent,
+    );
+    await windowManager.show();
+    await windowManager.focus();
   }
 
-  /// Sends window bounds to Windows, never more than one call at a time. If frames pile up
-  /// only the newest one is sent, so the animation stays smooth instead of lagging behind.
-  Future<void> _pushBounds(double t) async {
-    _pending = t;
-    if (_pushing) return;
-    _pushing = true;
-    try {
-      while (_pending != null) {
-        final v = _pending!;
-        _pending = null;
-        await windowManager.setBounds(_rectFor(v));
-      }
-    } finally {
-      _pushing = false;
-    }
+  Size _windowSize({required bool expanded}) {
+    final width = expanded ? widget.expandedWidth : widget.bubbleSize;
+    final height = expanded ? widget.expandedHeight : widget.bubbleSize;
+    return Size(
+      width + ExpandableCornerWidget.windowPad * 2,
+      height + ExpandableCornerWidget.windowPad * 2,
+    );
   }
 
-  /// Pins the card to the top-right corner of the primary display's usable area.
-  Future<void> _snapToCorner() async {
-    final display = await screenRetriever.getPrimaryDisplay();
-    // Both plugins use logical pixels, so the DPI scale factor must NOT be applied here.
-    final origin = display.visiblePosition ?? Offset.zero;
-    final area = display.visibleSize ?? display.size;
-    _anchorRight = origin.dx + area.width - widget.cornerMargin;
-    _anchorTop = origin.dy + widget.cornerMargin;
-    await _pushBounds(_size.value);
-  }
-
-  /// After you drag the panel somewhere else, collapsing keeps it where you put it.
-  @override
-  void onWindowMoved() {
-    if (_ctrl.isAnimating || _pushing) return;
-    windowManager.getBounds().then((b) {
-      _anchorRight = b.right - _pad;
-      _anchorTop = b.top + _pad;
+  Future<void> _resizePreservingPosition({required bool expanded}) async {
+    final size = _windowSize(expanded: expanded);
+    await _windowChannel.invokeMethod<void>('resizeAnchored', {
+      'width': size.width,
+      'height': size.height,
     });
   }
 
-  // ------------------------------------------------------------------ open / close
   Future<void> _expand() async {
-    if (_open) return;
-    setState(() => _open = true);
-    _idle.stop();
-    await _ctrl.forward();
+    if (_open || _resizing) return;
+    _resizing = true;
+    try {
+      await _resizePreservingPosition(expanded: true);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      setState(() => _open = true);
+      _ctrl.forward(from: 0);
+    } finally {
+      _resizing = false;
+    }
   }
 
   Future<void> _collapse() async {
-    if (!_open) return;
-    setState(() => _open = false);
-    await _ctrl.reverse();
-    if (mounted && !_open) _idle.repeat(reverse: true);
+    if (!_open || _resizing) return;
+    _resizing = true;
+    try {
+      await _ctrl.reverse();
+      if (!mounted) return;
+      setState(() => _open = false);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      await _resizePreservingPosition(expanded: false);
+    } finally {
+      _resizing = false;
+    }
   }
 
-  // ------------------------------------------------------------------ UI
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -172,49 +125,158 @@ class _ExpandableCornerWidgetState extends State<ExpandableCornerWidget>
 
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): _collapse},
-      child: Padding(
-        padding: const EdgeInsets.all(_pad),
-        child: AnimatedBuilder(
-          animation: Listenable.merge([_size, _idle]),
-          builder: (context, _) {
-            final t = _size.value.clamp(0.0, 1.0);
-            final pulse = Curves.easeInOut.transform(_idle.value);
-            final radius = lerpDouble(widget.bubbleSize / 2, 18, t)!;
-            final glow = (1 - t) * (0.12 + 0.20 * pulse);
+      child: Focus(
+        autofocus: true,
+        child: Padding(
+          padding: const EdgeInsets.all(ExpandableCornerWidget.windowPad),
+          child: Align(
+            alignment: Alignment.topRight,
+            child: AnimatedBuilder(
+              animation: _curve,
+              builder: (context, child) {
+                final t = _curve.value;
+                if (!_open && t <= 0.001) {
+                  return _collapsedBubble(cs);
+                }
 
-            return DecoratedBox(
-              decoration: BoxDecoration(
-                color: cs.surface,
-                borderRadius: BorderRadius.circular(radius),
-                border: Border.all(
-                  color: cs.outlineVariant.withValues(alpha: 0.55),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.16 + 0.08 * t),
-                    blurRadius: lerpDouble(8, 16, t)!,
-                    offset: Offset(0, lerpDouble(3, 6, t)!),
+                final panelW =
+                    (widget.bubbleSize +
+                            (widget.expandedWidth - widget.bubbleSize) * t)
+                        .clamp(widget.bubbleSize, widget.expandedWidth);
+                final panelH =
+                    (widget.bubbleSize +
+                            (widget.expandedHeight - widget.bubbleSize) * t)
+                        .clamp(widget.bubbleSize, widget.expandedHeight);
+
+                return SizedBox(
+                  width: panelW,
+                  height: panelH,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: IlmColors.card,
+                      borderRadius: BorderRadius.circular(14 + (1 - t) * 13),
+                      border: Border.all(color: IlmColors.line),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(
+                            0xFF0E1530,
+                          ).withValues(alpha: 0.12),
+                          blurRadius: 24,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (t < 0.22)
+                          Center(child: _logo(widget.bubbleSize * 0.58)),
+                        if (t >= 0.22)
+                          OverflowBox(
+                            alignment: Alignment.topRight,
+                            minWidth: widget.expandedWidth,
+                            maxWidth: widget.expandedWidth,
+                            minHeight: widget.expandedHeight,
+                            maxHeight: widget.expandedHeight,
+                            child: SizedBox(
+                              width: widget.expandedWidth,
+                              height: widget.expandedHeight,
+                              child: Column(
+                                children: [
+                                  _header(theme, cs),
+                                  Expanded(child: child!),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                  BoxShadow(
-                    color: cs.primary.withValues(alpha: glow),
-                    blurRadius: 10 + 6 * pulse,
-                    spreadRadius: 1 + 2 * pulse * (1 - t),
+                );
+              },
+              child: widget.child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _collapsedBubble(ColorScheme cs) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _expand,
+        onPanStart: (_) => windowManager.startDragging(),
+        child: Container(
+          width: widget.bubbleSize,
+          height: widget.bubbleSize,
+          decoration: BoxDecoration(
+            color: IlmColors.card,
+            shape: BoxShape.circle,
+            border: Border.all(color: IlmColors.line, width: 1),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF0E1530).withValues(alpha: 0.14),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+              BoxShadow(
+                color: IlmColors.teal.withValues(alpha: 0.10),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Center(
+            child: ClipOval(child: _logo(widget.bubbleSize * 0.58)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header(ThemeData theme, ColorScheme cs) {
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.only(left: 14, right: 6),
+      decoration: const BoxDecoration(
+        color: IlmColors.card,
+        border: Border(bottom: BorderSide(color: IlmColors.line2)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) => windowManager.startDragging(),
+              onDoubleTap: _positionTopRight,
+              child: Row(
+                children: [
+                  _logo(18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      widget.title,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: IlmColors.navy,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(radius),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _collapsedLayer(t, pulse),
-                    _expandedLayer(theme, t),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close, size: 18, color: IlmColors.slate),
+            tooltip: 'Collapse (Esc)',
+            onPressed: _collapse,
+          ),
+        ],
       ),
     );
   }
@@ -232,166 +294,49 @@ class _ExpandableCornerWidgetState extends State<ExpandableCornerWidget>
       ),
     );
   }
-
-  /// The round bubble: breathes while idle, grows on hover, squeezes on press,
-  /// and spins away while the panel opens.
-  Widget _collapsedLayer(double t, double pulse) {
-    final visibility = (1 - t * 2.5).clamp(0.0, 1.0);
-    if (visibility <= 0) return const SizedBox.shrink();
-
-    return Opacity(
-      opacity: visibility,
-      child: IgnorePointer(
-        ignoring: t > 0.15,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hover = true),
-          onExit: (_) => setState(() => _hover = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (_) => setState(() => _pressed = true),
-            onTapUp: (_) => setState(() => _pressed = false),
-            onTapCancel: () => setState(() => _pressed = false),
-            onTap: _expand,
-            onPanStart: (_) => windowManager.startDragging(),
-            child: Center(
-              child: AnimatedScale(
-                scale: _pressed ? 0.86 : (_hover ? 1.14 : 1.0),
-                duration: const Duration(milliseconds: 150),
-                curve: Curves.easeOutBack,
-                child: Transform.rotate(
-                  angle: -0.6 * t,
-                  child: Transform.scale(
-                    scale: 1 + 0.05 * pulse - 0.45 * t,
-                    child: _logo(36),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// The open panel: the header and your chat fade and rise in once the card is
-  /// about a third open. The child stays alive while collapsed, so the chat is not lost.
-  Widget _expandedLayer(ThemeData theme, double t) {
-    final w = widget.expandedWidth;
-    final h = widget.expandedHeight;
-    final k = ((t - 0.3) / 0.7).clamp(0.0, 1.0);
-    final fade = Curves.easeOut.transform(k);
-    final rise = Curves.easeOutCubic.transform(k);
-
-    return Visibility(
-      visible: t > 0.01,
-      maintainState: true,
-      child: IgnorePointer(
-        ignoring: !_open || t < 0.7,
-        child: Opacity(
-          opacity: fade,
-          child: Transform.translate(
-            offset: Offset(0, (1 - rise) * 16),
-            child: OverflowBox(
-              alignment: Alignment.topRight,
-              minWidth: w,
-              maxWidth: w,
-              minHeight: h,
-              maxHeight: h,
-              child: SizedBox(
-                width: w,
-                height: h,
-                child: Column(
-                  children: [
-                    _header(theme, k),
-                    Expanded(child: widget.child),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _header(ThemeData theme, double k) {
-    final cs = theme.colorScheme;
-    final pop = Curves.easeOutBack.transform(k);
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onPanStart: (_) => windowManager.startDragging(),
-      onDoubleTap: _snapToCorner, // double-click the header to send it back to the corner
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.only(left: 12, right: 4),
-        decoration: BoxDecoration(
-          color: cs.surfaceContainerHighest,
-          border: Border(
-            bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5)),
-          ),
-        ),
-        child: Row(
-          children: [
-            Transform.scale(scale: lerpDouble(0.5, 1, pop)!, child: _logo(20)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                widget.title,
-                style: theme.textTheme.titleSmall,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            Transform.rotate(
-              angle: (1 - k) * 1.57,
-              child: IconButton(
-                icon: const Icon(Icons.close_rounded, size: 18),
-                tooltip: 'Collapse (Esc)',
-                onPressed: _collapse,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
-/// One-time window setup. Call it in main() BEFORE runApp():
-///
-///   Future<void> main() async {
-///     await IlmWindow.setup();
-///     runApp(const IlmApp());
-///   }
-///
-/// It makes the window frameless, transparent, always on top and hidden from the taskbar,
-/// and sizes it to the collapsed bubble. ExpandableCornerWidget then places it in the corner.
 class IlmWindow {
   IlmWindow._();
 
   static Future<void> setup({
-    double bubbleSize = 64,
+    double width = 420,
+    double height = 600,
     bool alwaysOnTop = true,
-    bool skipTaskbar = true,
+    bool skipTaskbar = false,
   }) async {
     WidgetsFlutterBinding.ensureInitialized();
+    await acrylic.Window.initialize();
     await windowManager.ensureInitialized();
 
-    final side = bubbleSize + ExpandableCornerWidget.windowPad * 2;
-    final size = Size(side, side);
+    final collapsedSize = Size(
+      ExpandableCornerWidget.defaultBubbleSize +
+          ExpandableCornerWidget.windowPad * 2,
+      ExpandableCornerWidget.defaultBubbleSize +
+          ExpandableCornerWidget.windowPad * 2,
+    );
+    final expandedSize = Size(
+      width + ExpandableCornerWidget.windowPad * 2,
+      height + ExpandableCornerWidget.windowPad * 2,
+    );
+
     final options = WindowOptions(
-      size: size,
-      minimumSize: size, // Windows would otherwise refuse a window this small
-      backgroundColor: Colors.transparent,
+      size: collapsedSize,
+      minimumSize: collapsedSize,
+      maximumSize: expandedSize,
       skipTaskbar: skipTaskbar,
       alwaysOnTop: alwaysOnTop,
       titleBarStyle: TitleBarStyle.hidden,
     );
 
-    await windowManager.waitUntilReadyToShow(options, () async {
-      await windowManager.setAsFrameless();
-      await windowManager.show();
-    });
+    await windowManager.waitUntilReadyToShow(options);
+    await windowManager.setAsFrameless();
+    await acrylic.Window.setEffect(
+      effect: acrylic.WindowEffect.transparent,
+      color: Colors.transparent,
+    );
+    await windowManager.show();
+    await _windowChannel.invokeMethod<void>('positionTopRight');
+    await windowManager.focus();
   }
 }

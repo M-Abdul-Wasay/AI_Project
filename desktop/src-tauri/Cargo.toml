@@ -1,0 +1,12 @@
+[package]
+name = "ilm-desktop"
+version = "1.0.0"
+description = "Ilm offline study assistant desktop app"
+authors = ["Ilm"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

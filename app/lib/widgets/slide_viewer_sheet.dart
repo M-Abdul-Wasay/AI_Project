@@ -3,9 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:app/services/chat_api.dart';
 import 'package:app/theme/ilm_theme.dart';
 
-/// Bottom sheet that shows one slide (picture or text) and lets you step through the deck.
-///
-/// Controls: Prev / Next buttons, Left / Right arrow keys, or swipe the slide. Esc closes.
 class SlideViewerSheet extends StatefulWidget {
   final ChatApi api;
   final SlideRef initialRef;
@@ -29,9 +26,7 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
   bool _loading = true;
   bool _notFound = false;
   bool _imageFailed = false;
-
-  int _dir = 1; // +1 = moving forward, -1 = moving back: decides which side slides come from
-  int _loadToken = 0; // so a slow answer for an old slide can never overwrite a newer one
+  int _loadToken = 0;
 
   @override
   void initState() {
@@ -69,10 +64,7 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
   void _step(int delta) {
     final next = _num + delta;
     if (next < 1 || (_count > 0 && next > _count)) return;
-    setState(() {
-      _dir = delta > 0 ? 1 : -1;
-      _num = next;
-    });
+    setState(() => _num = next);
     _load();
   }
 
@@ -80,10 +72,11 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
   Widget build(BuildContext context) {
     final kind = _info?.kind == 'page' ? 'Page' : 'Slide';
     final title = (_info == null || _loading)
-        ? '${_info?.kind == 'page' ? 'Page' : 'Slide'} $_num'
+        ? '$kind $_num'
         : '$kind ${_info!.num}${_info!.title.isNotEmpty ? ' · ${_info!.title}' : ''}';
 
-    final showText = (_info?.text.isNotEmpty ?? false) &&
+    final showText =
+        (_info?.text.isNotEmpty ?? false) &&
         !_loading &&
         (!(_info?.image ?? false) || _imageFailed);
 
@@ -96,103 +89,67 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
       },
       child: Focus(
         autofocus: true,
-        child: TweenAnimationBuilder<double>(
-          tween: Tween<double>(begin: 0, end: 1),
-          duration: const Duration(milliseconds: 380),
-          curve: Curves.easeOutCubic,
-          builder: (context, v, child) => Opacity(
-            opacity: v,
-            child: Transform.translate(
-              offset: Offset(0, (1 - v) * 22),
-              child: child,
-            ),
+        child: Container(
+          decoration: const BoxDecoration(
+            color: IlmColors.card,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+            border: Border(top: BorderSide(color: IlmColors.line2)),
           ),
-          child: Container(
-            decoration: const BoxDecoration(
-              gradient: IlmColors.panelGradient,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Column(
-                children: [
-                  _header(title),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          GestureDetector(
-                            onHorizontalDragEnd: (d) {
-                              final v = d.primaryVelocity ?? 0;
-                              if (v < -250) {
-                                _step(1);
-                              } else if (v > 250) {
-                                _step(-1);
-                              }
-                            },
+          child: SafeArea(
+            top: false,
+            child: Column(
+              children: [
+                _header(title),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        GestureDetector(
+                          onHorizontalDragEnd: (d) {
+                            final v = d.primaryVelocity ?? 0;
+                            if (v < -250) _step(1);
+                            if (v > 250) _step(-1);
+                          },
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 160),
+                            decoration: BoxDecoration(
+                              color: IlmColors.quoteBg,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: IlmColors.line2),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: _buildFrame(),
+                          ),
+                        ),
+                        if (showText)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
                             child: Container(
-                              constraints: const BoxConstraints(minHeight: 140),
+                              padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
-                                color: IlmColors.card,
+                                color: IlmColors.quoteBg,
                                 borderRadius: BorderRadius.circular(8),
                                 border: Border.all(color: IlmColors.line2),
                               ),
-                              clipBehavior: Clip.antiAlias,
-                              child: AnimatedSize(
-                                duration: const Duration(milliseconds: 260),
-                                curve: Curves.easeOutCubic,
-                                alignment: Alignment.topCenter,
-                                child: _slideSwitcher(),
+                              child: SelectableText(
+                                _info!.text,
+                                style: const TextStyle(
+                                  color: IlmColors.slate,
+                                  fontSize: 13.5,
+                                  height: 1.5,
+                                ),
                               ),
                             ),
                           ),
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 260),
-                            transitionBuilder: (child, anim) => FadeTransition(
-                              opacity: anim,
-                              child: SizeTransition(
-                                sizeFactor: anim,
-                                axisAlignment: -1,
-                                child: child,
-                              ),
-                            ),
-                            child: showText
-                                ? Padding(
-                                    key: ValueKey('text$_num'),
-                                    padding: const EdgeInsets.only(top: 12),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(14),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.75,
-                                        ),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(
-                                          color: IlmColors.line2,
-                                        ),
-                                      ),
-                                      child: SelectableText(
-                                        _info!.text,
-                                        style: const TextStyle(
-                                          color: IlmColors.slate,
-                                          fontSize: 13.5,
-                                          height: 1.5,
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                : const SizedBox.shrink(key: ValueKey('none')),
-                          ),
-                        ],
-                      ),
+                      ],
                     ),
                   ),
-                  _progress(),
-                  _controls(),
-                ],
-              ),
+                ),
+                _progress(),
+                _controls(),
+              ],
             ),
           ),
         ),
@@ -202,7 +159,7 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
 
   Widget _header(String title) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 16, 10, 10),
+      padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -211,41 +168,23 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _file.toUpperCase(),
+                  _file,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 1.8,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.2,
                     color: IlmColors.muted,
                   ),
                 ),
-                const SizedBox(height: 4),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: Offset(0, 0.25 * _dir),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
-                  ),
-                  layoutBuilder: (current, previous) => Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [...previous, if (current != null) current],
-                  ),
-                  child: Text(
-                    title,
-                    key: ValueKey(title),
-                    style: const TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w600,
-                      color: IlmColors.navy,
-                    ),
+                const SizedBox(height: 3),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: IlmColors.navy,
                   ),
                 ),
               ],
@@ -261,31 +200,16 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
     );
   }
 
-  /// Thin bar that glides to show how far through the deck you are.
   Widget _progress() {
     final frac = _count > 0 ? (_num / _count).clamp(0.0, 1.0) : 0.0;
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(3),
-        child: SizedBox(
-          height: 3,
-          child: Stack(
-            children: [
-              Container(color: IlmColors.line2),
-              TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0, end: frac),
-                duration: const Duration(milliseconds: 320),
-                curve: Curves.easeOutCubic,
-                builder: (context, v, _) => FractionallySizedBox(
-                  alignment: Alignment.centerLeft,
-                  widthFactor: v,
-                  child: Container(color: IlmColors.blue),
-                ),
-              ),
-            ],
-          ),
-        ),
+      child: LinearProgressIndicator(
+        value: frac,
+        minHeight: 3,
+        borderRadius: BorderRadius.circular(2),
+        backgroundColor: IlmColors.line2,
+        color: IlmColors.blue,
       ),
     );
   }
@@ -300,86 +224,21 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
             onPressed: _num > 1 ? () => _step(-1) : null,
             icon: const Icon(Icons.arrow_back, size: 16),
             label: const Text('Prev'),
-            style: OutlinedButton.styleFrom(
-              backgroundColor: IlmColors.card,
-              foregroundColor: IlmColors.navy,
-              side: const BorderSide(color: IlmColors.line),
-            ),
           ),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            transitionBuilder: (child, anim) => FadeTransition(
-              opacity: anim,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: Offset(0, 0.4 * _dir),
-                  end: Offset.zero,
-                ).animate(anim),
-                child: child,
-              ),
-            ),
-            child: Text(
-              _count > 0 ? '$_num / $_count' : '',
-              key: ValueKey('$_num/$_count'),
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1.4,
-                color: IlmColors.muted,
-              ),
+          Text(
+            _count > 0 ? '$_num of $_count' : '',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: IlmColors.slate,
             ),
           ),
           OutlinedButton.icon(
             onPressed: (_count > 0 && _num < _count) ? () => _step(1) : null,
             icon: const Icon(Icons.arrow_forward, size: 16),
             label: const Text('Next'),
-            style: OutlinedButton.styleFrom(
-              backgroundColor: IlmColors.card,
-              foregroundColor: IlmColors.navy,
-              side: const BorderSide(color: IlmColors.line),
-            ),
           ),
         ],
-      ),
-    );
-  }
-
-  /// Outer switcher: a new slide number pushes the old slide out and slides the new one in
-  /// from the side you are heading to.
-  Widget _slideSwitcher() {
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 320),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, anim) {
-        final incoming = child.key == ValueKey<int>(_num);
-        final begin = Offset((incoming ? 0.14 : -0.14) * _dir, 0);
-        return FadeTransition(
-          opacity: anim,
-          child: SlideTransition(
-            position: Tween<Offset>(begin: begin, end: Offset.zero).animate(anim),
-            child: child,
-          ),
-        );
-      },
-      layoutBuilder: (current, previous) => Stack(
-        alignment: Alignment.topCenter,
-        children: [...previous, if (current != null) current],
-      ),
-      child: KeyedSubtree(
-        key: ValueKey<int>(_num),
-        child: _frameStates(),
-      ),
-    );
-  }
-
-  /// Inner switcher: loading, picture, text hint and "not found" cross-fade into each other.
-  Widget _frameStates() {
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 240),
-      child: KeyedSubtree(
-        key: ValueKey('$_loading-$_notFound-${_info?.image}-$_imageFailed'),
-        child: _buildFrame(),
       ),
     );
   }
@@ -387,15 +246,13 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
   Widget _buildFrame() {
     if (_loading) {
       return const Padding(
-        padding: EdgeInsets.all(34),
+        padding: EdgeInsets.all(32),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            CircularProgressIndicator(strokeWidth: 3, color: IlmColors.blue),
+            CircularProgressIndicator(strokeWidth: 2.5, color: IlmColors.blue),
             SizedBox(height: 12),
-            Text(
-              'Opening the slide...',
-              style: TextStyle(color: IlmColors.slate),
-            ),
+            Text('Opening slide...', style: TextStyle(color: IlmColors.slate)),
           ],
         ),
       );
@@ -414,7 +271,7 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
       return const Padding(
         padding: EdgeInsets.all(24),
         child: Text(
-          "Install Microsoft PowerPoint or LibreOffice to see slide pictures. Here is the slide's text:",
+          'Slide image unavailable. Showing text below:',
           textAlign: TextAlign.center,
           style: TextStyle(color: IlmColors.slate),
         ),
@@ -424,32 +281,6 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
     return Image.network(
       widget.api.slideImageUrl(_fid, _num),
       fit: BoxFit.contain,
-      // the picture fades in once it has decoded, instead of popping in
-      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (wasSynchronouslyLoaded) return child;
-        return AnimatedOpacity(
-          opacity: frame == null ? 0 : 1,
-          duration: const Duration(milliseconds: 320),
-          curve: Curves.easeOut,
-          child: child,
-        );
-      },
-      loadingBuilder: (context, child, progress) {
-        if (progress == null) return child;
-        return const Padding(
-          padding: EdgeInsets.all(34),
-          child: Column(
-            children: [
-              CircularProgressIndicator(strokeWidth: 3, color: IlmColors.blue),
-              SizedBox(height: 12),
-              Text(
-                'Rendering the slide...',
-                style: TextStyle(color: IlmColors.slate),
-              ),
-            ],
-          ),
-        );
-      },
       errorBuilder: (context, _, __) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !_imageFailed) setState(() => _imageFailed = true);
@@ -457,7 +288,7 @@ class _SlideViewerSheetState extends State<SlideViewerSheet> {
         return const Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            "Couldn't draw this slide. Here is its text:",
+            "Couldn't draw this slide. Showing text below:",
             textAlign: TextAlign.center,
             style: TextStyle(color: IlmColors.slate),
           ),

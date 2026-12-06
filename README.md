@@ -23,10 +23,30 @@ If you only have one model, it does both jobs. `py ilm.py --help` lists the opti
 | `Extension/` | Chrome extension: downloads course files from LMS into `Downloads/NUST Moodle` |
 | `backend/` | FastAPI server: learns the files in Downloads (and any folder you add), answers questions |
 | `frontend/` | The chat widget: a floating Ilm logo that opens a chat panel (`ilm-widget.js`). Replace `ilm-logo.svg` with the real logo |
-| `app/` | Flutter app (uses the same backend API) |
+| `desktop/` | React + Tauri desktop frontend (uses the same backend API) |
+| `app/` | Legacy Flutter frontend |
 | `ilm.py` | The one file that starts everything |
 
 Embed the widget on any page with `<script src="http://127.0.0.1:8000/ui/ilm-widget.js"></script>`.
+
+## Run the React + Tauri desktop frontend
+
+In the first terminal, start the backend:
+
+```powershell
+py ilm.py --no-browser
+```
+
+In a second terminal, start the desktop frontend:
+
+```powershell
+cd desktop
+npm install
+npm run tauri dev
+```
+
+The desktop app requires the Rust MSVC toolchain and WebView2 on Windows. The browser widget remains available separately.
+The Files picker can browse nested course folders (for example, Moodle → subject → week) and scope chat to the selected folder.
 
 ## Things to ask
 

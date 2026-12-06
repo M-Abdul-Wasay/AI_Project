@@ -15,43 +15,33 @@ class _Message {
   String? error;
   bool pending;
   ChatProgress? progress;
-  List<String> sources;
-  List<SlideRef> slides;
+  List<String> sources = const [];
+  List<SlideRef> slides = const [];
   FocusFile? focusFile;
   String? filename;
-  String? statsLine;
 
-  _Message({
-    required this.fromUser,
-    this.text = '',
-    this.error,
-    this.pending = false,
-    this.progress,
-    this.sources = const [],
-    this.slides = const [],
-    this.focusFile,
-    this.filename,
-    this.statsLine,
-  });
+  _Message({required this.fromUser, this.text = '', this.pending = false});
 }
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key});
+  final ChatApi? api;
+
+  const ChatScreen({super.key, this.api});
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
 class _ChatScreenState extends State<ChatScreen> {
+  static const _followOutputThreshold = 88.0;
+
   static const _suggestions = [
-    ('OUTLINE', "What's in my latest lecture slides?"),
-    ('EXPLAIN', 'Explain slide 5 of '),
-    ('SOLVE', 'Solve the practice questions in '),
-    ('NOTES', 'Make study notes from '),
-    ('QUIZ', 'Quiz me on '),
+    ('Summarize recent slides', "What's in my latest lecture slides?"),
+    ('Explain a slide', 'Explain slide 5 of '),
+    ('Quiz me', 'Quiz me on '),
   ];
 
-  final _api = ChatApi();
+  late final ChatApi _api;
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
   final _scroll = ScrollController();
@@ -61,15 +51,20 @@ class _ChatScreenState extends State<ChatScreen> {
   String _sessionId = const Uuid().v4();
   bool _busy = false;
   bool _strong = false;
+  bool _followOutput = true;
+  bool _scrollScheduled = false;
+  bool _programmaticScroll = false;
 
-  String _statusText = 'Connecting...';
-  Color _ledColor = IlmColors.muted;
+  bool _isUnavailable = false;
   List<Folder> _folders = [];
   String _folderId = '';
 
   @override
   void initState() {
     super.initState();
+    _api = widget.api ?? ChatApi();
+    _focusNode.addListener(_onComposerFocusChanged);
+    _scroll.addListener(_onScrollChanged);
     _refreshStatus();
     _pollTimer = Timer.periodic(
       const Duration(seconds: 8),
@@ -82,35 +77,31 @@ class _ChatScreenState extends State<ChatScreen> {
     _pollTimer?.cancel();
     _api.abortActiveRequest();
     _controller.dispose();
+    _focusNode.removeListener(_onComposerFocusChanged);
     _focusNode.dispose();
+    _scroll.removeListener(_onScrollChanged);
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _onComposerFocusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onScrollChanged() {
+    if (_programmaticScroll || !_scroll.hasClients) return;
+    final follow = _scroll.position.extentAfter <= _followOutputThreshold;
+    if (follow != _followOutput && mounted) {
+      setState(() => _followOutput = follow);
+    }
   }
 
   Future<void> _refreshStatus() async {
     final h = await _api.health();
     if (!mounted) return;
 
-    String text;
-    Color led;
-    if (!h.reachable) {
-      text = 'Backend not running - run py ilm.py';
-      led = IlmColors.red;
-    } else if (!h.llm) {
-      text = 'Model is offline - run py ilm.py';
-      led = IlmColors.red;
-    } else if (h.indexing) {
-      text = 'Online · learning your files...';
-      led = IlmColors.amber;
-    } else {
-      text = h.solver ? 'Online · ready to study' : 'Online';
-      led = IlmColors.teal;
-    }
-    if (h.reachable && !h.rag) text += ' · slide search off';
-
     setState(() {
-      _statusText = text;
-      _ledColor = led;
+      _isUnavailable = !h.reachable || !h.llm;
     });
 
     if (h.reachable && h.rag) {
@@ -121,29 +112,27 @@ class _ChatScreenState extends State<ChatScreen> {
         if (_folderId.isNotEmpty && !folders.any((f) => f.id == _folderId)) {
           _folderId = '';
         }
-        if (h.indexing) {
-          final active = folders.where(
-            (f) => f.state == 'indexing' && f.total > 0,
-          );
-          if (active.isNotEmpty) {
-            final f = active.first;
-            _statusText = 'Online · learning ${f.name} ${f.done}/${f.total}';
-          }
-        }
       });
     }
   }
 
   void _scrollToBottom() {
+    if (!_followOutput || _scrollScheduled) return;
+    _scrollScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(
-          _scroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
-        );
-      }
+      _scrollScheduled = false;
+      if (!mounted || !_scroll.hasClients || !_followOutput) return;
+      final position = _scroll.position;
+      if (position.extentAfter == 0) return;
+      _programmaticScroll = true;
+      _scroll.jumpTo(position.maxScrollExtent);
+      _programmaticScroll = false;
     });
+  }
+
+  void _jumpToLatest() {
+    setState(() => _followOutput = true);
+    _scrollToBottom();
   }
 
   Future<void> _send([String? overrideText]) async {
@@ -156,6 +145,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _messages.add(_Message(fromUser: true, text: text));
       _messages.add(bot);
       _busy = true;
+      _followOutput = true;
     });
     _scrollToBottom();
 
@@ -175,10 +165,6 @@ class _ChatScreenState extends State<ChatScreen> {
           bot.slides = ev.slides;
           bot.focusFile = ev.focusFile;
           bot.filename = ev.filename;
-          final s = ev.stats;
-          if (s != null && (s['tokens'] ?? 0) > 0) {
-            bot.statsLine = '${s['tokens']} tokens · ${s['tps']} tok/s';
-          }
         }
       });
       _scrollToBottom();
@@ -199,6 +185,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _sessionId = const Uuid().v4();
       _messages.clear();
       _busy = false;
+      _followOutput = true;
     });
   }
 
@@ -253,138 +240,75 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Stack(
-        children: [
-          // Mint-to-periwinkle gradient background
-          Container(
-            decoration: const BoxDecoration(gradient: IlmColors.panelGradient),
-          ),
-          // Soft radial orb in top-right
-          Positioned(
-            right: -180,
-            top: -140,
-            child: IgnorePointer(
-              child: Container(
-                width: 440,
-                height: 440,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      Color(0xD9BECBFF),
-                      Color(0x8CC7D2FE),
-                      Color(0x00C7D2FE),
-                    ],
-                    stops: [0.0, 0.55, 0.72],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          SafeArea(
-            child: Column(
-              children: [
-                _buildHeader(),
-                _buildFolderScope(),
-                Expanded(
-                  child: _messages.isEmpty
-                      ? _buildWelcome()
-                      : ListView.builder(
+      backgroundColor: IlmColors.canvas,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildFolderScope(),
+            _buildConnectionNotice(),
+            Expanded(
+              child: _messages.isEmpty
+                  ? _buildWelcome()
+                  : Stack(
+                      children: [
+                        ListView.builder(
                           controller: _scroll,
                           padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
                           itemCount: _messages.length,
                           itemBuilder: (_, i) => _buildMessage(_messages[i]),
                         ),
-                ),
-                _buildInputBar(),
-              ],
+                        if (!_followOutput)
+                          Positioned(
+                            right: 16,
+                            bottom: 12,
+                            child: FilledButton.tonalIcon(
+                              onPressed: _jumpToLatest,
+                              icon: const Icon(Icons.arrow_downward, size: 16),
+                              label: const Text('Latest reply'),
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                shape: const StadiumBorder(),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
             ),
-          ),
-        ],
+            _buildInputBar(),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildHeader() {
+  Widget _buildConnectionNotice() {
+    if (!_isUnavailable) {
+      return const SizedBox.shrink();
+    }
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 10, 6),
+      padding: const EdgeInsets.fromLTRB(18, 0, 14, 8),
       child: Row(
         children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: IlmColors.card,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: IlmColors.line2),
-            ),
-            child: const Icon(
-              Icons.auto_stories,
-              color: IlmColors.blue,
-              size: 20,
-            ),
-          ),
-          const SizedBox(width: 10),
+          const Icon(Icons.info_outline, size: 16, color: IlmColors.muted),
+          const SizedBox(width: 8),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'ilm',
-                  style: TextStyle(
-                    fontSize: 24,
-                    height: 1.0,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.3,
-                    color: IlmColors.navy,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Row(
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: _ledColor,
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: _ledColor.withValues(alpha: 0.28),
-                            spreadRadius: 3,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        _statusText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: IlmColors.slate,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+            child: Text(
+              'Ilm isn’t available right now.',
+              style: const TextStyle(fontSize: 12, color: IlmColors.slate),
             ),
           ),
-          IconButton(
-            tooltip: _strong ? 'Strong model (slower)' : 'Fast model',
-            icon: Icon(
-              _strong ? Icons.psychology : Icons.bolt,
-              color: _strong ? IlmColors.blue : IlmColors.slate,
+          TextButton(
+            onPressed: _refreshStatus,
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              foregroundColor: IlmColors.blue,
             ),
-            onPressed: () => setState(() => _strong = !_strong),
-          ),
-          IconButton(
-            tooltip: 'New chat',
-            icon: const Icon(Icons.add, color: IlmColors.slate),
-            onPressed: _newChat,
+            child: const Text('Retry'),
           ),
         ],
       ),
@@ -397,22 +321,17 @@ class _ChatScreenState extends State<ChatScreen> {
       child: Row(
         children: [
           const Text(
-            'FROM',
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.8,
-              color: IlmColors.muted,
-            ),
+            'Files',
+            style: TextStyle(fontSize: 12.5, color: IlmColors.slate),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Expanded(
             child: Container(
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
                 color: IlmColors.card,
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: IlmColors.line),
               ),
               child: DropdownButtonHideUnderline(
@@ -440,105 +359,90 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ),
+          if (_messages.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            IconButton(
+              tooltip: 'New chat',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.add_comment_outlined),
+              onPressed: _newChat,
+            ),
+          ],
         ],
       ),
     );
   }
 
   Widget _buildWelcome() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'OFFLINE STUDY ASSISTANT',
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.8,
-              color: IlmColors.muted,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Ask your slides.',
-            style: TextStyle(
-              fontSize: 28,
-              height: 1.15,
-              fontWeight: FontWeight.w600,
-              letterSpacing: -0.4,
-              color: IlmColors.navy,
-            ),
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Explanations, worked examples and notes, cited to the exact slide.',
-            style: TextStyle(fontSize: 14.5, color: IlmColors.slate),
-          ),
-          const SizedBox(height: 18),
-          ..._suggestions.map((item) {
-            final (label, prompt) = item;
-            final isPrefix = prompt.endsWith(' ');
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Material(
-                color: IlmColors.card,
-                borderRadius: BorderRadius.circular(8),
-                elevation: 0,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () {
-                    if (isPrefix) {
-                      _controller.text = prompt;
-                      _controller.selection = TextSelection.collapsed(
-                        offset: prompt.length,
-                      );
-                      _focusNode.requestFocus();
-                    } else {
-                      _send(prompt);
-                    }
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'What are you working on?',
+                      style: TextStyle(
+                        fontSize: 23,
+                        height: 1.15,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.4,
+                        color: IlmColors.navy,
+                      ),
                     ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: IlmColors.line2),
+                    const SizedBox(height: 7),
+                    const Text(
+                      'Choose a file above, or ask about a topic.',
+                      style: TextStyle(fontSize: 13.5, color: IlmColors.slate),
                     ),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 64,
-                          child: Text(
-                            label,
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 1.6,
-                              color: IlmColors.teal,
-                            ),
+                    const SizedBox(height: 20),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: _suggestions.map((item) {
+                        final (label, prompt) = item;
+                        final isPrefix = prompt.endsWith(' ');
+                        return ActionChip(
+                          label: Text(label),
+                          onPressed: () {
+                            if (isPrefix) {
+                              _controller.text = prompt;
+                              _controller.selection = TextSelection.collapsed(
+                                offset: prompt.length,
+                              );
+                              _focusNode.requestFocus();
+                            } else {
+                              _send(prompt);
+                            }
+                          },
+                          backgroundColor: IlmColors.card,
+                          side: const BorderSide(color: IlmColors.line2),
+                          shape: const StadiumBorder(),
+                          labelStyle: const TextStyle(
+                            fontSize: 12.5,
+                            color: IlmColors.slate,
                           ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            isPrefix ? '$prompt...' : prompt,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              color: IlmColors.slate,
-                            ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 5,
                           ),
-                        ),
-                      ],
+                          visualDensity: VisualDensity.compact,
+                        );
+                      }).toList(),
                     ),
-                  ),
+                  ],
                 ),
               ),
-            );
-          }),
-        ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -554,20 +458,13 @@ class _ChatScreenState extends State<ChatScreen> {
             maxWidth: MediaQuery.of(context).size.width * 0.84,
           ),
           decoration: BoxDecoration(
-            color: IlmColors.blue,
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: [
-              BoxShadow(
-                color: IlmColors.blue.withValues(alpha: 0.32),
-                blurRadius: 16,
-                offset: const Offset(0, 6),
-              ),
-            ],
+            color: const Color(0xFFE9EDF4),
+            borderRadius: BorderRadius.circular(14),
           ),
           child: SelectableText(
             m.text,
             style: const TextStyle(
-              color: Colors.white,
+              color: IlmColors.navy,
               fontSize: 14.5,
               height: 1.5,
             ),
@@ -586,15 +483,8 @@ class _ChatScreenState extends State<ChatScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
               color: IlmColors.card,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(color: IlmColors.line2),
-              boxShadow: [
-                BoxShadow(
-                  color: IlmColors.navy2.withValues(alpha: 0.08),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
-                ),
-              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -659,14 +549,13 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       );
                     },
-                    icon: const Icon(Icons.download, size: 16),
-                    label: Text('DOWNLOAD ${m.filename!.toUpperCase()}'),
+                    icon: const Icon(Icons.link, size: 16),
+                    label: Text('Copy link for ${m.filename}'),
                     style: FilledButton.styleFrom(
                       backgroundColor: IlmColors.blue,
                       textStyle: const TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
-                        letterSpacing: 0.8,
                       ),
                     ),
                   ),
@@ -684,44 +573,42 @@ class _ChatScreenState extends State<ChatScreen> {
                 children: [
                   if (m.sources.isNotEmpty)
                     const Text(
-                      'SOURCES',
+                      'Sources',
                       style: TextStyle(
-                        fontSize: 10.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
-                        letterSpacing: 1.6,
                         color: IlmColors.teal,
                       ),
                     ),
                   ...m.sources.take(6).map((s) {
                     final ref = _resolveRef(m, s);
-                    return GestureDetector(
-                      onTap: ref != null ? () => _openSlide(ref) : null,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.75),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: IlmColors.line),
-                        ),
-                        child: Text(
-                          s,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: ref != null
-                                ? IlmColors.blue
-                                : IlmColors.slate,
-                          ),
-                        ),
+                    return ActionChip(
+                      label: Text(
+                        s,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
+                      onPressed: ref != null ? () => _openSlide(ref) : null,
+                      backgroundColor: IlmColors.card,
+                      side: BorderSide(
+                        color: ref != null
+                            ? IlmColors.blueSoft
+                            : IlmColors.line2,
+                      ),
+                      labelStyle: TextStyle(
+                        fontSize: 12,
+                        color: ref != null ? IlmColors.blue : IlmColors.slate,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1,
+                      ),
+                      visualDensity: VisualDensity.compact,
                     );
                   }),
                   if (m.text.isNotEmpty)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(6),
-                      onTap: () {
+                    TextButton.icon(
+                      onPressed: () {
                         Clipboard.setData(ClipboardData(text: m.text));
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
@@ -730,26 +617,12 @@ class _ChatScreenState extends State<ChatScreen> {
                           ),
                         );
                       },
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        child: Text(
-                          'Copy',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: IlmColors.muted,
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (m.statsLine != null)
-                    Text(
-                      m.statsLine!,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: IlmColors.muted,
+                      icon: const Icon(Icons.copy, size: 14),
+                      label: const Text('Copy'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: IlmColors.muted,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
                       ),
                     ),
                 ],
@@ -761,63 +634,122 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _buildInputBar() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.65),
-        border: const Border(top: BorderSide(color: IlmColors.line)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _controller,
-              focusNode: _focusNode,
-              minLines: 1,
-              maxLines: 5,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _send(),
-              decoration: InputDecoration(
-                hintText: 'Ask about your slides...',
-                hintStyle: const TextStyle(color: IlmColors.muted),
-                filled: true,
-                fillColor: IlmColors.card,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.fromLTRB(8, 4, 5, 4),
+        decoration: BoxDecoration(
+          color: IlmColors.card,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(
+            color: _focusNode.hasFocus
+                ? IlmColors.blue.withValues(alpha: 0.30)
+                : IlmColors.line2,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('composer-input'),
+                controller: _controller,
+                focusNode: _focusNode,
+                minLines: 1,
+                maxLines: 5,
+                textAlignVertical: TextAlignVertical.center,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _send(),
+                style: const TextStyle(
+                  color: IlmColors.navy,
+                  fontSize: 14.5,
+                  height: 1.4,
                 ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: IlmColors.line),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(
-                    color: IlmColors.blue,
-                    width: 1.5,
+                decoration: const InputDecoration(
+                  hintText: 'Write a message…',
+                  hintStyle: TextStyle(color: IlmColors.muted, fontSize: 14.5),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 11,
                   ),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 44,
-            height: 44,
-            child: IconButton(
-              onPressed: _busy ? _api.abortActiveRequest : _send,
-              style: IconButton.styleFrom(
-                backgroundColor: _busy ? IlmColors.navy2 : IlmColors.blue,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+            PopupMenuButton<bool>(
+              key: const ValueKey('response-mode'),
+              tooltip: _strong
+                  ? 'Response mode: Strong'
+                  : 'Response mode: Fast',
+              onSelected: (strong) => setState(() => _strong = strong),
+              padding: EdgeInsets.zero,
+              itemBuilder: (_) => [
+                CheckedPopupMenuItem(
+                  value: false,
+                  checked: !_strong,
+                  child: const Text('Fast response'),
+                ),
+                CheckedPopupMenuItem(
+                  value: true,
+                  checked: _strong,
+                  child: const Text('Strong response'),
+                ),
+              ],
+              child: SizedBox(
+                width: 38,
+                height: 42,
+                child: Icon(
+                  Icons.tune,
+                  size: 19,
+                  color: _strong ? IlmColors.blue : IlmColors.muted,
                 ),
               ),
-              icon: Icon(_busy ? Icons.stop : Icons.arrow_forward, size: 20),
             ),
-          ),
-        ],
+            const SizedBox(width: 4),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _controller,
+              builder: (context, value, _) {
+                final canSend = value.text.trim().isNotEmpty;
+                return SizedBox(
+                  width: 42,
+                  height: 42,
+                  child: IconButton(
+                    key: const ValueKey('send-button'),
+                    tooltip: _busy ? 'Stop generating' : 'Send message',
+                    onPressed: _busy
+                        ? _api.abortActiveRequest
+                        : canSend
+                        ? _send
+                        : null,
+                    style: IconButton.styleFrom(
+                      backgroundColor: _busy
+                          ? IlmColors.navy2
+                          : canSend
+                          ? IlmColors.navy2
+                          : const Color(0xFFF0F2F5),
+                      foregroundColor: canSend || _busy
+                          ? Colors.white
+                          : IlmColors.muted,
+                      fixedSize: const Size(42, 42),
+                      padding: EdgeInsets.zero,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: Icon(
+                      _busy ? Icons.stop : Icons.arrow_upward,
+                      size: 20,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

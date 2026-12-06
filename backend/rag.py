@@ -316,10 +316,11 @@ def _hit(doc, meta, dist=0.0, score=1.0):
             "dist": round(dist, 3), "score": round(score, 3)}
 
 
-def search(query, k=4, max_dist=0.55, folder_id=None, path=None):
+def search(query, k=4, max_dist=0.55, folder_id=None, path=None, paths=None):
     """
     Hybrid search. Returns [{"text","source","title","path","dist","score"}], best first, duplicates removed.
     path=...       -> only that one file
+    paths=...      -> only files inside the selected subfolder
     folder_id=...  -> only that lecture folder (+ uploaded files and notes)
     neither        -> everything
     A chunk counts if it is semantically close (dist < max_dist) OR shares most of the question's keywords.
@@ -336,6 +337,10 @@ def search(query, k=4, max_dist=0.55, folder_id=None, path=None):
     where = None
     if path:
         where = {"path": os.path.abspath(path)}
+    elif paths is not None:
+        if not paths:
+            return []
+        where = {"path": {"$in": paths}}
     elif folder_id:
         where = {"$or": [{"folder": folder_id}, {"folder": ""}]}
     with _lock:
@@ -376,7 +381,7 @@ def file_chunks(path):
              "num": _position(m)[0]} for d, m in _file_items(path)]
 
 
-def slides(path, numbers, context=1):
+def slides(path, numbers, context=0):
     """Exact slides/pages by number (plus `context` slides on each side), in order."""
     want = set()
     for n in numbers:

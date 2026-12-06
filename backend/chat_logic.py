@@ -76,6 +76,7 @@ def match_files(query, files, limit=3):
     Otherwise the whole multi-word name has to appear, so 'what is a network' never grabs Networks.docx.
     """
     q = tokens(query)
+    q.difference_update(str(n) for n in slide_numbers(query))
     explicit = bool(HAS_EXT.search(query) or FILE_WORDS.search(query))
     scored = []
     for path, name in files:

@@ -183,6 +183,19 @@ def _row(folder_id):
         return _conn().execute("SELECT id, path, name FROM folders WHERE id=?", (folder_id,)).fetchone()
 
 
+def validate_scope(folder_id, path):
+    """Resolve a subfolder only when it remains inside its registered source folder."""
+    row = _row(folder_id)
+    if not row:
+        raise ValueError("That source folder is no longer available.")
+    p = _safe(path, load_cfg())
+    if not _within(p, row[1]):
+        raise ValueError("That folder is outside the selected source.")
+    if not os.path.isdir(p):
+        raise ValueError("That folder no longer exists.")
+    return p
+
+
 def add_folder(path, name=None):
     cfg = load_cfg()
     p = _safe(path, cfg)
@@ -256,7 +269,7 @@ def file_status(folder_id=None):
     return [{"file": os.path.basename(p), "chunks": n, "status": s, "note": note or ""} for p, n, s, note in rows]
 
 
-def list_files(folder_id=None):
+def list_files(folder_id=None, path=None):
     """[(path, file name)] of every file that was learned successfully (for matching names in chat)."""
     q = "SELECT path FROM files WHERE status='ok'"
     args = ()
@@ -265,7 +278,11 @@ def list_files(folder_id=None):
         args = (folder_id,)
     with _db_lock:
         rows = _conn().execute(q, args).fetchall()
-    return [(r[0], os.path.basename(r[0])) for r in rows]
+    items = [(r[0], os.path.basename(r[0])) for r in rows]
+    if path:
+        scope = _real(path)
+        items = [item for item in items if _within(item[0], scope)]
+    return items
 
 
 def list_folders():

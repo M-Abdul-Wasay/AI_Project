@@ -105,6 +105,8 @@ class Msg(BaseModel):
     session_id: str
     text: str
     folder_id: Optional[str] = None      # limit answers to one lecture folder
+    folder_path: Optional[str] = None    # optionally limit the folder to one nested directory
+    file_id: Optional[str] = None        # explicitly selected file from the lecture list
     debug: bool = False                  # also return the exact prompt the model received
     user_id: str = "me"                  # whose long-term memory to use
     model: Optional[str] = None          # "strong" | "main" (default: CHAT_MODEL)
@@ -153,14 +155,17 @@ def _empty_stats():
     return {"ttft": 0, "tps": 0, "tokens": 0, "ram_mb": llm_ram_mb()}
 
 
-def _instant(m, text, mode):
+def _instant(m, text, mode, files=None):
     """A reply produced by code, not by the model (memory commands): instant and predictable."""
     save_turn(m.session_id, m.text, text)
     LAST_REPLY[m.session_id] = text
 
     async def gen():
         yield sse({"token": text})
-        yield sse({"done": True, "stats": _empty_stats(), "sources": [], "matches": [], "mode": mode, "focus": None})
+        done = {"done": True, "stats": _empty_stats(), "sources": [], "matches": [], "mode": mode, "focus": None}
+        if files is not None:
+            done["files"] = files
+        yield sse(done)
     return stream(gen())
 
 
@@ -266,17 +271,84 @@ def _focus_for(m, files):
     return focus, mentioned
 
 
-async def _retrieve(m, focus, mentioned):
+def _file_listing_reply(text, files):
+    """Answer file inventory questions from the selected scope, not from slide content."""
+    file_terms = r"(?:files?|ppts?|pptx?|pdfs?|powerpoints?|presentations?|documents?|lectures?)"
+    if not re.search(rf"\b{file_terms}\b", text, re.I):
+        return None
+
+    asks_by_name = re.search(
+        rf"\b(?:file names?|filenames?|names?\s+(?:of|for)\s+(?:(?:all|the|my)\s+)?{file_terms})\b",
+        text,
+        re.I,
+    )
+    asks_to_list = re.search(
+        rf"\b(?:list|show|enumerate)\s+(?:(?:me|all|the|my|every|these|those)\s+)*\b{file_terms}\b",
+        text,
+        re.I,
+    )
+    asks_what_is_present = re.search(
+        rf"\b(?:what|which)\s+(?:(?:are|is)\s+)?(?:(?:the|all|any|my)\s+)?\b{file_terms}\b"
+        r".*\b(?:in|inside|within|under|here|there|folder|directory|available)\b",
+        text,
+        re.I,
+    )
+    asks_all = re.search(rf"\b(?:all|every)\s+(?:of\s+)?(?:the\s+)?\b{file_terms}\b", text, re.I)
+    if not (asks_by_name or asks_to_list or asks_what_is_present or asks_all):
+        return None
+
+    lecture_request = bool(re.search(r"\blectures?\b", text, re.I))
+    wants_powerpoint = bool(re.search(r"\b(?:ppts?|pptx?|powerpoints?|presentations?)\b", text, re.I))
+    wants_pdf = bool(re.search(r"\bpdfs?\b", text, re.I))
+    extensions = {".ppt", ".pptx", ".pdf"} if lecture_request else None
+    if wants_powerpoint or wants_pdf:
+        extensions = set()
+        if wants_powerpoint:
+            extensions.update((".ppt", ".pptx"))
+        if wants_pdf:
+            extensions.add(".pdf")
+
+    selected = sorted(
+        [
+            (path, name)
+            for path, name in files
+            if extensions is None or os.path.splitext(path)[1].lower() in extensions
+        ],
+        key=lambda item: (item[1].casefold(), item[0].casefold()),
+    )
+    if not selected:
+        kind = "lecture files" if lecture_request else "requested files" if extensions else "files"
+        return f"No {kind} are indexed in this folder yet.", []
+
+    if lecture_request:
+        heading = "Lecture files"
+    elif extensions == {".pdf"}:
+        heading = "PDF files"
+    elif extensions == {".ppt", ".pptx"}:
+        heading = "PowerPoint files"
+    else:
+        heading = "Files"
+    reply = f"{heading} in this folder:\n" + "\n".join(f"- {name}" for _, name in selected)
+    entries = []
+    if lecture_request or wants_powerpoint or wants_pdf:
+        entries = [
+            {"name": name, "fid": rag.file_id(path), "kind": os.path.splitext(name)[1][1:].upper()}
+            for path, name in selected
+            if rag is not None and os.path.splitext(path)[1].lower() in (".ppt", ".pptx", ".pdf")
+        ]
+    return reply, entries
+
+
+async def _retrieve(m, focus, mentioned, scope_paths=None):
     """Decide which slides to show the model. Returns (hits, mode, focus)."""
     if rag is None or (chat_logic.is_smalltalk(m.text) and not mentioned):
         return [], "none", focus
 
     if focus:
         nums = chat_logic.slide_numbers(m.text)
-        if nums:                                             # "explain slide 7" -> exactly slide 7 (+ next one)
-            hits = await asyncio.to_thread(rag.slides, focus["path"], nums, 1)
-            if hits:
-                return hits, "slides", focus
+        if nums:
+            hits = await asyncio.to_thread(rag.slides, focus["path"], nums, 0)
+            return (hits, "slides", focus) if hits else ([], "missing_slide", focus)
         walk, solve = chat_logic.is_walkthrough(m.text), chat_logic.is_solve(m.text)
         if walk or solve:
             return [], ("walk+solve" if walk and solve else "solve" if solve else "walkthrough"), focus
@@ -294,7 +366,9 @@ async def _retrieve(m, focus, mentioned):
         if prev:
             query = prev[-1] + " " + m.text
     max_dist = MAX_DIST_FOLDER if (m.folder_id or path) else MAX_DIST_ALL
-    hits = await asyncio.to_thread(rag.search, query, 4, max_dist, m.folder_id, path)
+    hits = await asyncio.to_thread(
+        rag.search, query, 4, max_dist, m.folder_id, path, scope_paths
+    )
     if hits and (path or m.folder_id):                       # examples usually continue on the next slide
         hits = await asyncio.to_thread(rag.with_neighbours, hits, 6)
     if hits and not focus:                                   # remember the file, so "explain slide 3" works next
@@ -461,7 +535,7 @@ async def _file_session(m, focus, walk, solve):
 KIND_TITLES = {"notes": "Study notes", "solutions": "Solutions", "quiz": "Quiz", "cheatsheet": "Cheat sheet"}
 
 
-async def _doc_session(m, focus, req):
+async def _doc_session(m, focus, req, scope_paths=None):
     """Make a file: the model writes the content, tools.write_file saves it into the outputs folder."""
     fmt, kind = req["fmt"], req["kind"]
     done = {"done": True, "sources": [], "matches": [], "mode": "file", "focus": focus["name"] if focus else None,
@@ -493,7 +567,9 @@ async def _doc_session(m, focus, req):
         instruction = re.sub(r"^\s*(please\s+)?(can you\s+)?", "", m.text, flags=re.I)
         user = instruction
         if rag is not None and not is_code:
-            hits = await asyncio.to_thread(rag.search, m.text, 3, MAX_DIST_ALL, m.folder_id)
+            hits = await asyncio.to_thread(
+                rag.search, m.text, 3, MAX_DIST_ALL, m.folder_id, None, scope_paths
+            )
             if hits:
                 user = f"Slides (use them if relevant):\n{_notes_block(hits)}\n\nRequest: {instruction}"
         msgs = [{"role": "system", "content": pp.CODER_PROMPT if is_code else pp.WRITER_PROMPT},
@@ -575,6 +651,14 @@ async def health():
 @app.post("/chat")
 async def chat(m: Msg):
     uid = m.user_id or "me"
+    scope_path = None
+    if m.folder_path:
+        if not m.folder_id or indexer is None:
+            raise HTTPException(400, "A source folder is required for subfolder scope.")
+        try:
+            scope_path = indexer.validate_scope(m.folder_id, m.folder_path)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     # 1) memory commands: handled by code, not by the model
     events = user_memory.extract(m.text)
@@ -587,21 +671,46 @@ async def chat(m: Msg):
             memory.add_fact(uid, val)
 
     # 2) which file are we talking about?  3) is this a "make me a file" request?
-    files = indexer.list_files(m.folder_id) if indexer else []
+    files = indexer.list_files(m.folder_id, scope_path) if indexer else []
+    scoped_paths = [path for path, _ in files] if scope_path else None
+    previous_focus = FOCUS.get(m.session_id)
+    if previous_focus and previous_focus["path"] not in {path for path, _ in files}:
+        FOCUS.pop(m.session_id, None)
     focus, mentioned = _focus_for(m, files)
+    if m.file_id:
+        selected = next(
+            ((path, name) for path, name in files if rag and rag.file_id(path) == m.file_id),
+            None,
+        )
+        if selected is None:
+            raise HTTPException(400, "That lecture is not available in the selected folder.")
+        focus = {"path": selected[0], "name": selected[1]}
+        FOCUS[m.session_id] = focus
+        mentioned = [selected[0]]
+    listing = _file_listing_reply(m.text, files)
+    if listing is not None:
+        reply, listed_files = listing
+        return _instant(m, reply, "file_list", files=listed_files)
     req = tools.parse_request(m.text, [n for _, n in files])
     if req:
-        return stream(_guard(_doc_session(m, focus, req)))
+        return stream(_guard(_doc_session(m, focus, req, scoped_paths)))
 
     # 4) explain / solve a whole file, or a normal answer
     try:
-        hits, mode, focus = await _retrieve(m, focus, mentioned)
+        hits, mode, focus = await _retrieve(m, focus, mentioned, scoped_paths)
     except Exception as e:
         print(f"[warn] retrieval failed: {e}")
+        if focus and chat_logic.slide_numbers(m.text):
+            return _instant(m, f"I couldn't load that slide from {focus['name']}. Please try again.", "slide_error")
         hits, mode = [], "none"
 
     if mode in ("walkthrough", "solve", "walk+solve"):
         return stream(_guard(_file_session(m, focus, walk=mode != "solve", solve=mode != "walkthrough")))
+    if mode == "missing_slide":
+        nums = chat_logic.slide_numbers(m.text)
+        requested = ", ".join(map(str, nums))
+        label = "slide" if len(nums) == 1 else "slides"
+        return _instant(m, f"I couldn't find {label} {requested} in {focus['name']}.", "missing_slide")
     return stream(_guard(_answer(m, uid, hits, mode, focus)))
 
 
