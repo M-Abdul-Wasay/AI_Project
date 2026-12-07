@@ -4,6 +4,16 @@ import chat_logic
 
 
 class QuizLogicTests(unittest.TestCase):
+    def test_single_word_academic_topics_are_not_smalltalk(self):
+        for text in ("photosynthesis", "integration", "photosynthesis?"):
+            with self.subTest(text=text):
+                self.assertFalse(chat_logic.is_smalltalk(text))
+
+    def test_greetings_and_short_replies_are_smalltalk(self):
+        for text in ("hello", "thanks", "yes", "okay"):
+            with self.subTest(text=text):
+                self.assertTrue(chat_logic.is_smalltalk(text))
+
     def test_interactive_quiz_phrases_are_recognized(self):
         for text in (
             "Quiz me on probability",

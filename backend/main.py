@@ -15,6 +15,7 @@ Layout of this file:
   5. routes
 """
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -982,7 +983,8 @@ def teach(n: Note):
     """'remember that the DSA quiz is on Friday' (visible from every lecture folder)"""
     if rag is None:
         raise HTTPException(503, "RAG packages not installed")
-    path = os.path.join(UPLOADS, f"note_{abs(hash(n.text))}.txt")
+    digest = hashlib.sha256(n.text.encode("utf-8")).hexdigest()
+    path = os.path.join(UPLOADS, f"note_{digest}.txt")
     with open(path, "w", encoding="utf-8") as f:
         f.write(n.text)
     return {"chunks": rag.ingest(path, "your note")}

@@ -134,6 +134,8 @@ def _candidates(root, cfg):
                 continue
             p = os.path.join(dirpath, fn)
             try:
+                if not _within(_real(p), root):
+                    continue
                 if os.path.getsize(p) > max_bytes:
                     continue
             except OSError:
@@ -335,6 +337,7 @@ def scan_folder(folder_id):
             if s and s["empty"]:
                 note = f'{s["empty"]} of {s["units"]} slides/pages had no readable text (pictures only?)'
         if folder_id in _cancel:
+            rag.remove(path)
             return
         with _db_lock:
             c = _conn()

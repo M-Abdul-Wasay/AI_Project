@@ -261,4 +261,5 @@ def main():
             print(f"\n[connection problem] {e}")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -171,8 +171,8 @@ REFERS_LAST = re.compile(
 
 
 def is_smalltalk(text):
-    """Greetings / thanks / one-word replies: never attach lecture notes to these."""
-    return bool(SMALLTALK.match(text)) or len(text.split()) <= 1
+    """Greetings / thanks / short replies: never attach lecture notes to these."""
+    return bool(SMALLTALK.match(text))
 
 
 def refers_to_last_reply(text):
