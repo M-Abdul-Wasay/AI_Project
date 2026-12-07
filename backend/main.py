@@ -16,6 +16,7 @@ Layout of this file:
 """
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -60,6 +61,7 @@ os.makedirs(UPLOADS, exist_ok=True)
 
 FOCUS = {}               # session_id -> the file you are currently talking about
 LAST_REPLY = {}          # session_id -> full text of the last answer (so "save this" works)
+QUIZ_SESSIONS = {}       # session_id -> notes and previous reply for the active quiz
 CHAT_MODEL = os.environ.get("CHAT_MODEL", "strong")   # "strong" = use the 3B model for normal chat when it runs
 
 MAX_DIST_ALL = 0.50      # searching the whole library: be strict
@@ -67,6 +69,7 @@ MAX_DIST_FOLDER = 0.62   # you picked a lecture folder / a file: be more forgivi
 NOTES_WORD_BUDGET = 1300  # how much slide text goes into one prompt (keeps us inside the 4k-8k context)
 
 ERR_NO_MODEL = "The AI model is not running. Start everything with `py ilm.py`."
+logger = logging.getLogger(__name__)
 
 
 # ================================================================ 1. app setup
@@ -258,6 +261,12 @@ def _history(sid, with_notes):
     turns = get_context(sid, n_turns=3 if with_notes else 6)
     cap = 600 if with_notes else 1500
     return [{"role": t["role"], "content": t["content"][:cap]} for t in turns]
+
+
+def _quiz_question(reply):
+    """Extract the pending question from a quiz turn, if it has a result plus a next question."""
+    match = re.search(r"\*\*Next question:\*\*\s*(.+)\s*$", reply, re.I | re.S)
+    return match.group(1).strip() if match else reply.strip()
 
 
 # ================================================================ 3. retrieval
@@ -503,8 +512,12 @@ async def _guard(gen):
             yield ev
     except (httpx.ConnectError, httpx.ConnectTimeout):
         yield sse({"error": ERR_NO_MODEL, "done": True})
-    except Exception as e:
-        yield sse({"error": str(e), "done": True})
+    except Exception:
+        logger.exception("Chat response stream failed")
+        yield sse({
+            "error": "Ilm couldn't finish that response. Please try again.",
+            "done": True,
+        })
 
 
 async def _file_session(m, focus, walk, solve):
@@ -594,10 +607,42 @@ async def _doc_session(m, focus, req, scope_paths=None):
     yield sse({**done, "file": path, "filename": os.path.basename(path), "stats": _stats(acc, start)})
 
 
-async def _answer(m, uid, hits, mode, focus):
+async def _answer(m, uid, hits, mode, focus, quiz_state=None):
     """A normal reply, grounded in the slides when we found any."""
     strong = (m.model or CHAT_MODEL) == "strong" and await solver_alive()
-    if hits:
+    if quiz_state is not None:
+        notes = quiz_state["notes"] or _notes_block(hits)
+        if quiz_state["awaiting_topic"]:
+            system = pp.with_facts(pp.QUIZ_PROMPT, _facts(uid))
+            user_msg = m.text
+        elif quiz_state["previous_reply"]:
+            question = _quiz_question(quiz_state["previous_reply"])
+            material = f"Lecture material:\n\n{notes}\n\n---\n" if notes else ""
+            if chat_logic.is_quiz_skip(m.text):
+                system = pp.with_facts(pp.QUIZ_REVEAL_PROMPT, _facts(uid))
+                user_msg = (
+                    f"Quiz topic: {quiz_state['topic']}\n{material}"
+                    f"Current quiz question: {question}\n"
+                    f"The learner's reply is: {m.text}\n"
+                    "Give the actual answer to the current question, then one different next question."
+                )
+            else:
+                system = pp.with_facts(pp.QUIZ_PROMPT, _facts(uid))
+                user_msg = (
+                    f"Quiz topic: {quiz_state['topic']}\n{material}"
+                    f"Current quiz question: {question}\n"
+                    f"The learner's answer is: {m.text}\n"
+                    "Address them directly: say whether this answer is correct and why, then ask one new question. "
+                    "Do not describe the learner in third person."
+                )
+        else:
+            system = pp.with_facts(pp.QUIZ_PROMPT, _facts(uid))
+            user_msg = (
+                f"Lecture material:\n\n{notes}\n\n---\nStudent's message: {m.text}"
+                if notes else m.text
+            )
+        use_solver, max_tokens, temp = bool(notes) or strong, 500, 0.4
+    elif hits:
         system = pp.with_facts(pp.TUTOR_PROMPT if mode == "outline" else pp.STUDY_PROMPT, _facts(uid))
         task = ("List what this file covers as a short outline, one bullet per topic, then offer to explain any of them."
                 if mode == "outline" else m.text)
@@ -614,6 +659,8 @@ async def _answer(m, uid, hits, mode, focus):
         reply += tok
         yield sse({"token": tok})
 
+    if quiz_state is not None:
+        quiz_state["previous_reply"] = reply
     gen_time = max(elapsed - ttft, 1e-6)
     save_turn(m.session_id, m.text, reply)  # save the plain question, not the pasted slides
     LAST_REPLY[m.session_id] = reply
@@ -691,9 +738,22 @@ async def chat(m: Msg):
     if listing is not None:
         reply, listed_files = listing
         return _instant(m, reply, "file_list", files=listed_files)
+    if m.session_id in QUIZ_SESSIONS and chat_logic.is_quiz_stop(m.text):
+        QUIZ_SESSIONS.pop(m.session_id, None)
+        return _instant(m, "Quiz ended. Start another any time by asking me to quiz you.", "quiz")
     req = tools.parse_request(m.text, [n for _, n in files])
     if req:
         return stream(_guard(_doc_session(m, focus, req, scoped_paths)))
+
+    if chat_logic.is_quiz_request(m.text):
+        topic = chat_logic.quiz_topic(m.text)
+        QUIZ_SESSIONS[m.session_id] = {
+            "notes": "",
+            "previous_reply": "",
+            "topic": topic,
+            "awaiting_topic": not bool(topic),
+        }
+    quiz_state = QUIZ_SESSIONS.get(m.session_id)
 
     # 4) explain / solve a whole file, or a normal answer
     try:
@@ -704,6 +764,15 @@ async def chat(m: Msg):
             return _instant(m, f"I couldn't load that slide from {focus['name']}. Please try again.", "slide_error")
         hits, mode = [], "none"
 
+    if quiz_state is not None and not quiz_state["notes"] and hits:
+        quiz_state["notes"] = _notes_block(hits)
+    if quiz_state is not None and quiz_state["awaiting_topic"]:
+        if not chat_logic.is_quiz_request(m.text):
+            quiz_state["topic"] = m.text
+        if hits or not chat_logic.is_quiz_request(m.text):
+            quiz_state["awaiting_topic"] = False
+            quiz_state["previous_reply"] = ""
+
     if mode in ("walkthrough", "solve", "walk+solve"):
         return stream(_guard(_file_session(m, focus, walk=mode != "solve", solve=mode != "walkthrough")))
     if mode == "missing_slide":
@@ -711,7 +780,7 @@ async def chat(m: Msg):
         requested = ", ".join(map(str, nums))
         label = "slide" if len(nums) == 1 else "slides"
         return _instant(m, f"I couldn't find {label} {requested} in {focus['name']}.", "missing_slide")
-    return stream(_guard(_answer(m, uid, hits, mode, focus)))
+    return stream(_guard(_answer(m, uid, hits, mode, focus, quiz_state)))
 
 
 @app.post("/reset/{session_id}")
@@ -719,6 +788,7 @@ def reset_chat(session_id: str):
     reset(session_id)
     FOCUS.pop(session_id, None)
     LAST_REPLY.pop(session_id, None)
+    QUIZ_SESSIONS.pop(session_id, None)
     return {"ok": True}
 
 

@@ -62,6 +62,24 @@ Q_WORDS = re.compile(
     re.I,
 )
 Q_TAG = re.compile(r"\b(question|exercise|problem|practice|quiz|homework|assignment|example)\b|\bq\s*\d+\b", re.I)
+QUIZ_REQUEST = re.compile(
+    r"\b(?:quiz\s+me|test\s+me|test\s+my\s+knowledge|give\s+me\s+(?:a\s+)?quiz|"
+    r"start\s+(?:a\s+)?quiz|ask\s+me\s+(?:some\s+)?questions?|take\s+(?:a\s+)?quiz)\b",
+    re.I,
+)
+QUIZ_TOPIC_PREFIX = re.compile(
+    r"^\s*(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?"
+    r"(?:quiz\s+me|test\s+me|test\s+my\s+knowledge|give\s+me\s+(?:a\s+)?quiz|"
+    r"start\s+(?:a\s+)?quiz|ask\s+me\s+(?:some\s+)?questions?|take\s+(?:a\s+)?quiz)"
+    r"\s*(?:(?:on|about|of|from|using)\s+)?",
+    re.I,
+)
+QUIZ_STOP = re.compile(r"\b(?:stop|end|exit|quit|cancel)\s+(?:the\s+)?quiz\b", re.I)
+QUIZ_SKIP = re.compile(
+    r"^\s*(?:i\s+(?:do\s+not|don't)\s+know|i\s+have\s+no\s+idea|no\s+idea|idk|"
+    r"not\s+sure|pass|skip)\b",
+    re.I,
+)
 
 
 def _close(a, b):
@@ -101,6 +119,26 @@ def is_overview(text):
 def is_solve(text):
     """'solve the questions / all the examples / answers to the problems'"""
     return bool(SOLVE.search(text))
+
+
+def is_quiz_request(text):
+    """The student wants to be quizzed interactively."""
+    return bool(QUIZ_REQUEST.search(text))
+
+
+def quiz_topic(text):
+    """Return the topic after an interactive quiz request, if one was supplied."""
+    return QUIZ_TOPIC_PREFIX.sub("", text, count=1).strip(" \t\r\n.,!?")
+
+
+def is_quiz_stop(text):
+    """The student wants to leave interactive quiz mode."""
+    return bool(QUIZ_STOP.search(text))
+
+
+def is_quiz_skip(text):
+    """The student wants to pass or does not know the quiz answer."""
+    return bool(QUIZ_SKIP.match(text))
 
 
 def looks_like_question(text):

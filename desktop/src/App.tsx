@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { isTauri } from '@tauri-apps/api/core'
-import { PhysicalPosition, PhysicalSize } from '@tauri-apps/api/dpi'
+import { flushSync } from 'react-dom'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { PhysicalPosition } from '@tauri-apps/api/dpi'
 import { currentMonitor, getCurrentWindow, primaryMonitor } from '@tauri-apps/api/window'
 import {
   ArrowDown,
@@ -27,14 +28,7 @@ import 'katex/dist/katex.min.css'
 import './App.css'
 
 const API = 'http://127.0.0.1:8000'
-const BUBBLE_SIZE = 54
-const PANEL_WIDTH = 420
-const PANEL_HEIGHT = 600
-const SLIDE_WIDTH = 500
-const SLIDE_GAP = 12
-const PREVIEW_WIDTH = PANEL_WIDTH + SLIDE_GAP + SLIDE_WIDTH
-const WINDOW_PAD = 0
-const ANIMATION_MS = 460
+const PANEL_TRANSITION_MS = 360
 
 type WindowLayout = 'bubble' | 'panel' | 'preview'
 type SlideRef = { fid: string; num: number; file: string }
@@ -101,8 +95,76 @@ const freshSession = () => crypto.randomUUID()
 const relativeFolderParts = (root: string, path: string) =>
   path.slice(root.length).replace(/^[\\/]+/, '').split(/[\\/]+/).filter(Boolean)
 
+const mathSignal = /(?:\\[a-zA-Z]+|[_^]\s*(?:\{[^}]+\}|[a-zA-Z0-9])|[=<>≤≥])/
+
+function findClosingParenthesis(text: string, start: number) {
+  let depth = 0
+  for (let index = start; index < text.length; index += 1) {
+    if (text[index] === '\\') {
+      index += 1
+      continue
+    }
+    if (text[index] === '(') depth += 1
+    if (text[index] === ')' && --depth === 0) return index
+  }
+  return -1
+}
+
+function wrapBareParentheticalMath(line: string) {
+  let output = ''
+  for (let index = 0; index < line.length;) {
+    if (line[index] === '`') {
+      let ticks = 1
+      while (line[index + ticks] === '`') ticks += 1
+      const delimiter = '`'.repeat(ticks)
+      const end = line.indexOf(delimiter, index + ticks)
+      const spanEnd = end < 0 ? line.length : end + ticks
+      output += line.slice(index, spanEnd)
+      index = spanEnd
+      continue
+    }
+
+    if (line.startsWith('\\(', index)) {
+      const end = line.indexOf('\\)', index + 2)
+      if (end >= 0) {
+        const body = line.slice(index + 2, end).trim()
+        output += mathSignal.test(body) ? `$${body}$` : line.slice(index, end + 2)
+        index = end + 2
+        continue
+      }
+    }
+
+    if (line[index] === '$' && line[index - 1] !== '\\') {
+      const delimiter = line.startsWith('$$', index) ? '$$' : '$'
+      const end = line.indexOf(delimiter, index + delimiter.length)
+      if (end >= 0) {
+        output += line.slice(index, end + delimiter.length)
+        index = end + delimiter.length
+        continue
+      }
+    }
+
+    if (line[index] === '(') {
+      const end = findClosingParenthesis(line, index)
+      if (end >= 0) {
+        const body = line.slice(index + 1, end).trim()
+        if (mathSignal.test(body)) {
+          output += `$${body}$`
+          index = end + 1
+          continue
+        }
+      }
+    }
+
+    output += line[index]
+    index += 1
+  }
+  return output
+}
+
 function normalizeMathMarkdown(text: string) {
   let codeFence = ''
+  let displayMath = false
   return text.split('\n').map((line) => {
     const fence = line.match(/^\s*(```+|~~~+)/)?.[1]
     if (fence) {
@@ -111,37 +173,29 @@ function normalizeMathMarkdown(text: string) {
       return line
     }
     if (codeFence) return line
+    if (line.trim() === '$$') {
+      displayMath = !displayMath
+      return line
+    }
+    if (displayMath) return line
 
     const match = line.match(/^([ \t]*)([-*+]\s+)?(.+)$/)
-    if (!match || match[1].length >= 4) return line
+    if (!match || (match[1].length >= 4 && !match[2])) return line
     const expression = match[3].trim()
-    if (
-      !expression.startsWith('(') ||
-      !expression.endsWith(')') ||
-      expression.startsWith('$$') ||
-      expression.startsWith('\\(')
-    ) {
-      return line
-    }
-
-    let depth = 0
-    for (let index = 0; index < expression.length; index += 1) {
-      if (expression[index] === '(') depth += 1
-      if (expression[index] === ')') {
-        depth -= 1
-        if (depth < 0 || (depth === 0 && index < expression.length - 1)) return line
+    if (expression.startsWith('(')) {
+      const end = findClosingParenthesis(expression, 0)
+      if (end === expression.length - 1) {
+        const body = expression.slice(1, end).trim()
+        if (mathSignal.test(body)) {
+          if (match[2]) {
+            const itemIndent = match[1] + ' '.repeat(match[2].length)
+            return `${match[1]}${match[2]}$$\n${itemIndent}${body}\n${itemIndent}$$`
+          }
+          return `${match[1]}$$\n${match[1]}${body}\n${match[1]}$$`
+        }
       }
     }
-    if (
-      depth !== 0 ||
-      !/(?:\\[a-zA-Z]+|[=<>≤≥])/.test(expression)
-    ) {
-      return line
-    }
-
-    const body = expression.slice(1, -1).trim()
-    if (match[2]) return `${match[1]}${match[2]}$${body}$`
-    return `${match[1]}$$\n${match[1]}${body}\n${match[1]}$$`
+    return wrapBareParentheticalMath(line)
   }).join('\n')
 }
 
@@ -178,44 +232,40 @@ function App() {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const abortRef = useRef<AbortController | null>(null)
   const sessionRef = useRef(freshSession())
-  const transitionTimer = useRef<number | undefined>(undefined)
+  const windowTransitioning = useRef(false)
 
-  const resizeNativeWindow = useCallback(async (layout: WindowLayout) => {
+  const setNativeRegion = useCallback(async (layout: WindowLayout) => {
     if (!isTauri()) return
+    await invoke('set_window_region', { layout })
+  }, [])
 
-    const appWindow = getCurrentWindow()
-    const [position, currentSize, scale, monitor] = await Promise.all([
-      appWindow.outerPosition(),
-      appWindow.outerSize(),
-      appWindow.scaleFactor(),
-      currentMonitor(),
-    ])
-    const logicalWidth =
-      (layout === 'bubble'
-        ? BUBBLE_SIZE
-        : layout === 'preview'
-          ? PREVIEW_WIDTH
-          : PANEL_WIDTH) + WINDOW_PAD * 2
-    const logicalHeight =
-      (layout === 'bubble' ? BUBBLE_SIZE : PANEL_HEIGHT) + WINDOW_PAD * 2
-    const nextWidth = Math.round(logicalWidth * scale)
-    const nextHeight = Math.round(logicalHeight * scale)
-    const workArea = monitor?.workArea
-    let left = position.x + currentSize.width - nextWidth
-    let top = position.y
-
-    if (workArea) {
-      const minLeft = workArea.position.x
-      const maxLeft = Math.max(minLeft, minLeft + workArea.size.width - nextWidth)
-      const minTop = workArea.position.y
-      const maxTop = Math.max(minTop, minTop + workArea.size.height - nextHeight)
-      left = Math.min(maxLeft, Math.max(minLeft, left))
-      top = Math.min(maxTop, Math.max(minTop, top))
+  const resizeNativeWindow = useCallback(async (
+    layout: WindowLayout,
+    applyLayout?: () => void,
+    finishLayout?: () => void,
+  ) => {
+    if (!isTauri()) {
+      if (layout === 'bubble') {
+        if (applyLayout) flushSync(applyLayout)
+        await new Promise((resolve) => window.setTimeout(resolve, PANEL_TRANSITION_MS))
+        if (finishLayout) flushSync(finishLayout)
+      } else if (applyLayout) {
+        flushSync(applyLayout)
+      }
+      return
     }
 
-    await appWindow.setSize(new PhysicalSize(nextWidth, nextHeight))
-    await appWindow.setPosition(new PhysicalPosition(left, top))
-  }, [])
+    if (layout === 'bubble') {
+      if (applyLayout) flushSync(applyLayout)
+      await new Promise((resolve) => window.setTimeout(resolve, PANEL_TRANSITION_MS))
+      if (finishLayout) flushSync(finishLayout)
+      await setNativeRegion(layout)
+      return
+    }
+
+    await setNativeRegion(layout)
+    if (applyLayout) flushSync(applyLayout)
+  }, [setNativeRegion])
 
   const positionTopRight = async () => {
     if (!isTauri()) return
@@ -248,6 +298,7 @@ function App() {
     const showAtCorner = async () => {
       if (!isTauri()) return
       const appWindow = getCurrentWindow()
+      await setNativeRegion('bubble')
       const monitor = (await primaryMonitor()) ?? (await currentMonitor())
       if (!monitor || cancelled) {
         await appWindow.show()
@@ -271,11 +322,8 @@ function App() {
 
     return () => {
       cancelled = true
-      if (transitionTimer.current !== undefined) {
-        window.clearTimeout(transitionTimer.current)
-      }
     }
-  }, [])
+  }, [setNativeRegion])
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -343,42 +391,40 @@ function App() {
   }, [draft])
 
   const expand = async () => {
-    if (expanded) return
-    if (transitionTimer.current !== undefined) {
-      window.clearTimeout(transitionTimer.current)
-      transitionTimer.current = undefined
-    }
+    if (expanded || windowTransitioning.current) return
+    windowTransitioning.current = true
     try {
-      await resizeNativeWindow('panel')
-      setPanelVisible(true)
-      requestAnimationFrame(() => setExpanded(true))
-      window.setTimeout(() => inputRef.current?.focus(), 180)
+      await resizeNativeWindow('panel', () => {
+        setPanelVisible(true)
+        setExpanded(true)
+      })
+      windowTransitioning.current = false
+      window.setTimeout(() => inputRef.current?.focus(), PANEL_TRANSITION_MS + 40)
     } catch (error) {
+      windowTransitioning.current = false
       console.error('Unable to expand Ilm', error)
       setNotice('Could not open the Ilm panel.')
     }
   }
 
   const collapse = () => {
-    if (!expanded) return
-    setExpanded(false)
-    setModelMenuOpen(false)
-    setSlide(null)
-    setSlideInfo(null)
-    if (transitionTimer.current !== undefined) {
-      window.clearTimeout(transitionTimer.current)
-    }
-    transitionTimer.current = window.setTimeout(() => {
-      void (async () => {
-        try {
-          setPanelVisible(false)
-          await resizeNativeWindow('bubble')
-        } catch (error) {
-          console.error('Unable to collapse Ilm', error)
-          setNotice('Could not resize the Ilm window.')
-        }
-      })()
-    }, ANIMATION_MS)
+    if (!expanded || windowTransitioning.current) return
+    windowTransitioning.current = true
+    void resizeNativeWindow('bubble', () => {
+      setExpanded(false)
+      setModelMenuOpen(false)
+    }, () => {
+      setPanelVisible(false)
+      setSlide(null)
+      setSlideInfo(null)
+    })
+      .catch((error: unknown) => {
+        console.error('Unable to collapse Ilm', error)
+        setNotice('Could not resize the Ilm window.')
+      })
+      .finally(() => {
+        windowTransitioning.current = false
+      })
   }
 
   const patchMessage = (id: string, patch: Partial<Message>) => {
@@ -890,10 +936,7 @@ function App() {
                       <button
                         className="suggestion-card"
                         type="button"
-                        onClick={() => {
-                          setDraft('Quiz me on ')
-                          inputRef.current?.focus()
-                        }}
+                        onClick={() => void send('Quiz me')}
                       >
                         <span className="suggestion-copy"><strong>Quiz me</strong></span>
                         <ChevronRight className="suggestion-arrow" size={16} />
