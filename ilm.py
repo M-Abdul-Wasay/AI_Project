@@ -136,7 +136,10 @@ def _llama_exe():
 def find_models():
     """(main, solver) .gguf paths. Either may be None; if only one exists it does both jobs."""
     found = sorted(glob.glob(os.path.join(ROOT, "models", "**", "*.gguf"), recursive=True))
-    main = os.environ.get("ILM_MAIN_MODEL") or next((f for f in found if "persona" in os.path.basename(f).lower()), None)
+    main = os.environ.get("ILM_MAIN_MODEL") or next(
+        (f for f in found if os.path.basename(f).lower() == "persona-q4_k_m.gguf"),
+        None,
+    ) or next((f for f in found if "persona" in os.path.basename(f).lower()), None)
     solver = os.environ.get("ILM_SOLVER_MODEL") or next(
         (f for f in found if f != main and any(w in os.path.basename(f).lower() for w in ("instruct", "qwen", "llama", "phi"))),
         None)

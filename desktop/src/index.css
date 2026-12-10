@@ -1,6 +1,6 @@
 :root {
   font-family: "Bahnschrift", "Segoe UI", system-ui, sans-serif;
-  color: #0e1530;
+  color: var(--ink);
   background: transparent;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -8,19 +8,32 @@
   -moz-osx-font-smoothing: grayscale;
   font-optical-sizing: auto;
 
-  --ink: #1a2033;
-  --slate: #515c70;
-  --muted: #7e8797;
-  --subtle: #969eab;
-  --line: #e2e4e9;
-  --line-strong: #eaebef;
-  --surface: #ffffff;
-  --surface-soft: #f1f2f5;
-  --canvas: #f7f7f4;
-  --blue: #455bb5;
-  --blue-soft: #e9edfb;
-  --teal: #3b8278;
-  --danger: #c64f58;
+  color-scheme: light;
+  --forest: #18243b;
+  --forest-soft: #294b6f;
+  --forest-mid: #587597;
+  --sage: #dde7ef;
+  --sage-soft: #f1f5f8;
+  --ivory: #fffdfa;
+  --ochre: #e8ae52;
+  --ochre-soft: #fff4d9;
+  --taupe: #a6b0bc;
+  --ink: #182536;
+  --slate: #53637a;
+  --muted: #7b8797;
+  --subtle: #a1abb7;
+  --line: #e1e7ed;
+  --line-strong: #ccd6df;
+  --surface: #fff;
+  --surface-soft: #f7f9fb;
+  --canvas: #edf3f7;
+  --blue: #4667d9;
+  --blue-soft: #edf1ff;
+  --teal: #318c86;
+  --danger: #bb5658;
+  --accent-border: #93a8ee;
+  --ochre-border: #e9cf91;
+  --ochre-ink: #7a5818;
 }
 
 * {
@@ -55,10 +68,10 @@ button {
 
 ::selection {
   color: var(--ink);
-  background: #dfe6ff;
+  background: var(--sage);
 }
 
 *:focus-visible {
-  outline: 2px solid #7990f4;
+  outline: 2px solid var(--ochre);
   outline-offset: 2px;
 }

@@ -171,8 +171,17 @@ REFERS_LAST = re.compile(
 
 
 def is_smalltalk(text):
-    """Greetings / thanks / short replies: never attach lecture notes to these."""
-    return bool(SMALLTALK.match(text))
+    """Keep greetings and short replies out of retrieval, including bare greeting typos."""
+    if SMALLTALK.match(text):
+        return True
+
+    normalized = text.strip().lower().strip("!.,?")
+    if not re.fullmatch(r"[a-z]+", normalized):
+        return False
+    return any(
+        _close(normalized, greeting)
+        for greeting in ("hello", "thanks", "sorry", "goodbye", "salam")
+    )
 
 
 def refers_to_last_reply(text):
@@ -204,3 +213,13 @@ def slide_numbers(text, limit=6):
         if n not in seen:
             seen.append(n)
     return seen[:limit]
+
+
+def needs_course_context(text):
+    """Whether a request depends on a specific lecture or its extracted material."""
+    return bool(
+        slide_numbers(text)
+        or is_overview(text)
+        or is_solve(text)
+        or is_walkthrough(text)
+    )

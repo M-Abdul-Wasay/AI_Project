@@ -14,6 +14,22 @@ class QuizLogicTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(chat_logic.is_smalltalk(text))
 
+    def test_bare_greeting_typos_are_smalltalk_without_matching_topics(self):
+        self.assertTrue(chat_logic.is_smalltalk("heloo"))
+        self.assertTrue(chat_logic.is_smalltalk("heloo!"))
+        self.assertFalse(chat_logic.is_smalltalk("heloo network protocols"))
+        self.assertFalse(chat_logic.is_smalltalk("network"))
+
+    def test_course_context_intent_is_recognized(self):
+        for text in (
+            "What's in my latest lecture slides?",
+            "Explain slide 7",
+            "Solve the practice questions",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(chat_logic.needs_course_context(text))
+        self.assertFalse(chat_logic.needs_course_context("What is a network protocol?"))
+
     def test_interactive_quiz_phrases_are_recognized(self):
         for text in (
             "Quiz me on probability",

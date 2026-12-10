@@ -319,8 +319,10 @@ def scan_folder(folder_id):
         except OSError:
             continue
         with _db_lock:
-            old = _conn().execute("SELECT mtime, size FROM files WHERE path=?", (path,)).fetchone()
-        if old and old[0] == st.st_mtime and old[1] == st.st_size:
+            old = _conn().execute(
+                "SELECT mtime, size, status FROM files WHERE path=?", (path,)
+            ).fetchone()
+        if _unchanged_file(old, st):
             continue                                      # unchanged
         if time.time() - st.st_mtime < cfg["min_age_seconds"]:
             deferred += 1                                 # probably still being copied/downloaded
@@ -368,6 +370,15 @@ def scan_folder(folder_id):
         timer = threading.Timer(cfg["min_age_seconds"] + 2, enqueue, args=(folder_id,))
         timer.daemon = True
         timer.start()
+
+
+def _unchanged_file(old, stat):
+    return bool(
+        old
+        and old[2] == "ok"
+        and old[0] == stat.st_mtime
+        and old[1] == stat.st_size
+    )
 
 
 def enqueue(folder_id):

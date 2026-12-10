@@ -65,8 +65,8 @@ LAST_REPLY = {}          # session_id -> full text of the last answer (so "save 
 QUIZ_SESSIONS = {}       # session_id -> notes and previous reply for the active quiz
 CHAT_MODEL = os.environ.get("CHAT_MODEL", "strong")   # "strong" = use the 3B model for normal chat when it runs
 
-MAX_DIST_ALL = 0.50      # searching the whole library: be strict
-MAX_DIST_FOLDER = 0.62   # you picked a lecture folder / a file: be more forgiving
+MAX_DIST_ALL = 0.35      # whole-library results need a strong semantic match
+MAX_DIST_FOLDER = 0.45   # a selected folder can use a slightly wider match
 NOTES_WORD_BUDGET = 1300  # how much slide text goes into one prompt (keeps us inside the 4k-8k context)
 
 ERR_NO_MODEL = "The AI model is not running. Start everything with `py ilm.py`."
@@ -148,6 +148,19 @@ def sse(obj) -> str:
 
 def stream(gen):
     return StreamingResponse(gen, media_type="text/event-stream")
+
+
+def _error_stream(message):
+    async def gen():
+        yield sse({
+            "error": message,
+            "done": True,
+            "mode": "error",
+            "sources": [],
+            "grounded": False,
+        })
+
+    return stream(gen())
 
 
 def _need_indexer():
@@ -662,6 +675,11 @@ async def _answer(m, uid, hits, mode, focus, quiz_state=None):
 
     if quiz_state is not None:
         quiz_state["previous_reply"] = reply
+    sources = (
+        quiz_state.get("sources", [])
+        if quiz_state is not None and quiz_state.get("notes")
+        else list(dict.fromkeys(h["source"] for h in hits))
+    )
     gen_time = max(elapsed - ttft, 1e-6)
     save_turn(m.session_id, m.text, reply)  # save the plain question, not the pasted slides
     LAST_REPLY[m.session_id] = reply
@@ -669,7 +687,13 @@ async def _answer(m, uid, hits, mode, focus, quiz_state=None):
         "done": True,
         "stats": {"ttft": round(ttft, 2), "tps": round((n - 1) / gen_time, 1) if n > 1 else 0.0,
                   "tokens": n, "ram_mb": llm_ram_mb()},
-        "sources": list(dict.fromkeys(h["source"] for h in hits)),
+        "sources": sources,
+        "grounded": (
+            None
+            if chat_logic.is_smalltalk(m.text)
+            and not (quiz_state and quiz_state.get("notes"))
+            else bool(hits) or bool(quiz_state and quiz_state.get("notes"))
+        ),
         "matches": [{"source": h["source"], "dist": h.get("dist", 0)} for h in hits],
         "mode": mode,
         "focus": focus["name"] if focus else None,
@@ -750,23 +774,46 @@ async def chat(m: Msg):
         topic = chat_logic.quiz_topic(m.text)
         QUIZ_SESSIONS[m.session_id] = {
             "notes": "",
+            "sources": [],
             "previous_reply": "",
             "topic": topic,
             "awaiting_topic": not bool(topic),
         }
     quiz_state = QUIZ_SESSIONS.get(m.session_id)
 
+    if (
+        chat_logic.HAS_EXT.search(m.text)
+        and not mentioned
+        and chat_logic.needs_course_context(m.text)
+    ):
+        return _instant(
+            m,
+            "I couldn't find that file in your indexed library. Check the filename or select it from Files.",
+            "no_sources",
+        )
+
     # 4) explain / solve a whole file, or a normal answer
+    requested_slides = chat_logic.slide_numbers(m.text)
+    requires_course_context = bool(
+        mentioned
+        or m.folder_id
+        or m.file_id
+        or chat_logic.needs_course_context(m.text)
+        or (focus and chat_logic.is_followup(m.text))
+    )
     try:
         hits, mode, focus = await _retrieve(m, focus, mentioned, scoped_paths)
-    except Exception as e:
-        print(f"[warn] retrieval failed: {e}")
-        if focus and chat_logic.slide_numbers(m.text):
-            return _instant(m, f"I couldn't load that slide from {focus['name']}. Please try again.", "slide_error")
+    except Exception:
+        logger.exception("Course retrieval failed")
+        if requires_course_context:
+            return _error_stream(
+                "I couldn't search your course files just now. Check the library and try again."
+            )
         hits, mode = [], "none"
 
     if quiz_state is not None and not quiz_state["notes"] and hits:
         quiz_state["notes"] = _notes_block(hits)
+        quiz_state["sources"] = list(dict.fromkeys(h["source"] for h in hits))
     if quiz_state is not None and quiz_state["awaiting_topic"]:
         if not chat_logic.is_quiz_request(m.text):
             quiz_state["topic"] = m.text
@@ -777,10 +824,16 @@ async def chat(m: Msg):
     if mode in ("walkthrough", "solve", "walk+solve"):
         return stream(_guard(_file_session(m, focus, walk=mode != "solve", solve=mode != "walkthrough")))
     if mode == "missing_slide":
-        nums = chat_logic.slide_numbers(m.text)
-        requested = ", ".join(map(str, nums))
-        label = "slide" if len(nums) == 1 else "slides"
+        requested = ", ".join(map(str, requested_slides))
+        label = "slide" if len(requested_slides) == 1 else "slides"
         return _instant(m, f"I couldn't find {label} {requested} in {focus['name']}.", "missing_slide")
+    if not hits and requires_course_context and quiz_state is None:
+        return _instant(
+            m,
+            "I couldn't find matching course material in the indexed files. Check that the right folder "
+            "is selected and indexing is complete, or ask me to answer from general knowledge.",
+            "no_sources",
+        )
     return stream(_guard(_answer(m, uid, hits, mode, focus, quiz_state)))
 
 

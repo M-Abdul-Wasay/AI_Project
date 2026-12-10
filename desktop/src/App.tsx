@@ -61,6 +61,8 @@ type Message = {
   slides?: SlideRef[]
   lectureFiles?: LectureFileRef[]
   filename?: string
+  mode?: string
+  grounded?: boolean
 }
 type Health = {
   reachable: boolean
@@ -88,6 +90,8 @@ type ChatEvent = {
   slides?: SlideRef[]
   files?: LectureFileRef[]
   filename?: string
+  mode?: string
+  grounded?: boolean
 }
 
 const freshSession = () => crypto.randomUUID()
@@ -210,14 +214,8 @@ function App() {
   const [folderBrowse, setFolderBrowse] = useState<FolderBrowse | null>(null)
   const [browseLoading, setBrowseLoading] = useState(false)
   const [browseError, setBrowseError] = useState('')
-  const [health, setHealth] = useState<Health>({
-    reachable: false,
-    llm: false,
-    rag: false,
-    solver: false,
-    indexing: false,
-  })
-  const [strongModel, setStrongModel] = useState(false)
+  const [health, setHealth] = useState<Health | null>(null)
+  const [strongModel, setStrongModel] = useState(true)
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -455,6 +453,7 @@ function App() {
     const controller = new AbortController()
     abortRef.current = controller
     let replyText = ''
+    let streamCompleted = false
     try {
       const response = await fetch(`${API}/chat`, {
         method: 'POST',
@@ -469,54 +468,79 @@ function App() {
           model: strongModel ? 'strong' : 'main',
         }),
       })
-      if (!response.ok || !response.body) {
-        throw new Error(`Backend error ${response.status}`)
+      if (!response.ok) {
+        let detail = `Ilm returned an error (${response.status}).`
+        try {
+          const body = (await response.json()) as { detail?: string }
+          if (typeof body.detail === 'string' && body.detail) detail = body.detail
+        } catch {
+          // Keep the readable status message when the server response isn't JSON.
+        }
+        throw new Error(detail)
       }
+      if (!response.body) throw new Error('Ilm returned an empty response.')
 
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
+      const handleEventBlock = (block: string) => {
+        const dataLine = block.split(/\r?\n/).find((line) => line.startsWith('data:'))
+        if (!dataLine) return
+        try {
+          const event = JSON.parse(dataLine.slice(5).trim()) as ChatEvent
+          if (event.done) streamCompleted = true
+          replyText += event.token ?? ''
+          setMessages((items) =>
+            items.map((item) =>
+              item.id === assistantMessage.id
+                ? {
+                    ...item,
+                    text: item.text + (event.token ?? ''),
+                    error: event.error ?? item.error,
+                    progress: event.progress ?? item.progress,
+                    sources: event.done ? event.sources ?? [] : item.sources,
+                    slides: event.done ? event.slides ?? [] : item.slides,
+                    lectureFiles: event.done ? event.files ?? [] : item.lectureFiles,
+                    filename: event.done ? event.filename : item.filename,
+                    mode: event.done ? event.mode : item.mode,
+                    grounded: event.done ? event.grounded : item.grounded,
+                  }
+                : item,
+            ),
+          )
+        } catch (error) {
+          console.warn('Ignoring malformed chat event', error)
+        }
+      }
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
         buffer += decoder.decode(value, { stream: true })
-        let boundary = buffer.indexOf('\n\n')
-        while (boundary >= 0) {
-          const block = buffer.slice(0, boundary)
-          buffer = buffer.slice(boundary + 2)
-          const dataLine = block.split(/\r?\n/).find((line) => line.startsWith('data:'))
-          if (dataLine) {
-            try {
-              const event = JSON.parse(dataLine.slice(5).trim()) as ChatEvent
-              replyText += event.token ?? ''
-              setMessages((items) =>
-                items.map((item) =>
-                  item.id === assistantMessage.id
-                    ? {
-                        ...item,
-                        text: item.text + (event.token ?? ''),
-                        error: event.error ?? item.error,
-                        progress: event.progress ?? item.progress,
-                        sources: event.done ? event.sources ?? [] : item.sources,
-                        slides: event.done ? event.slides ?? [] : item.slides,
-                        lectureFiles: event.done ? event.files ?? [] : item.lectureFiles,
-                        filename: event.done ? event.filename : item.filename,
-                      }
-                    : item,
-                ),
-              )
-            } catch (error) {
-              console.warn('Ignoring malformed chat event', error)
-            }
-          }
-          boundary = buffer.indexOf('\n\n')
+        let boundary = buffer.match(/\r?\n\r?\n/)
+        while (boundary?.index !== undefined) {
+          const delimiter = boundary[0]
+          const boundaryIndex = boundary.index
+          handleEventBlock(buffer.slice(0, boundaryIndex))
+          buffer = buffer.slice(boundaryIndex + delimiter.length)
+          boundary = buffer.match(/\r?\n\r?\n/)
         }
+      }
+      buffer += decoder.decode()
+      if (buffer.trim()) handleEventBlock(buffer)
+      if (!streamCompleted) {
+        patchMessage(assistantMessage.id, {
+          error: 'The response ended before it finished. Please try again.',
+        })
       }
     } catch (error) {
       const stopped = error instanceof DOMException && error.name === 'AbortError'
       patchMessage(assistantMessage.id, {
         ...(stopped ? { text: `${replyText}\n\n_(stopped)_` } : {}),
-        error: stopped ? undefined : 'Could not reach Ilm. Start the backend with `py ilm.py`.',
+        error: stopped
+          ? undefined
+          : error instanceof Error && error.message !== 'Failed to fetch'
+            ? error.message
+            : 'Could not reach Ilm. Start the backend with `py ilm.py`.',
       })
     } finally {
       patchMessage(assistantMessage.id, { pending: false })
@@ -623,7 +647,6 @@ function App() {
           ...relativeFolderParts(browseRoot.path, folderBrowse.path),
         ].join(' / ')
       : ''
-
   const loadFolderBrowse = async (path: string, rootId: string) => {
     setBrowseLoading(true)
     setBrowseError('')
@@ -1004,6 +1027,24 @@ function App() {
                             {message.error && (
                               <p className="message-error">{message.error}</p>
                             )}
+                            {message.text &&
+                              !message.pending &&
+                              message.grounded === false && (
+                                <p className="grounding-note">
+                                  This reply wasn’t grounded in indexed course files. Verify any course-specific details.
+                                </p>
+                              )}
+                            {message.sources && message.sources.length > 0 && (
+                              <div className="source-list" role="group" aria-label="Sources">
+                                <span className="source-list-label">Sources</span>
+                                {message.sources.map((source) => (
+                                  <span className="source-chip" key={source}>
+                                    <FileText size={12} />
+                                    <span>{source}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                             {message.filename && (
                               <a
                                 className="file-result"
@@ -1097,14 +1138,14 @@ function App() {
                       </button>
                       <button
                         type="button"
-                        disabled={!health.solver}
+                        disabled={!health?.solver}
                         onClick={() => {
                           setStrongModel(true)
                           setModelMenuOpen(false)
                         }}
                       >
                         <span>Strong response</span>
-                        <small>{health.solver ? 'Deeper reasoning' : 'Not available'}</small>
+                        <small>{health?.solver ? 'Deeper reasoning' : 'Not available'}</small>
                         {strongModel && <Check size={14} />}
                       </button>
                     </div>
