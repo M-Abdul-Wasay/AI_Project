@@ -5,16 +5,36 @@ running fully offline on a laptop CPU.
 
 ## Run it
 
+**Windows**
+
 ```powershell
 py ilm.py --setup     # first time only: creates .venv and installs packages
 py ilm.py             # starts the model(s) + backend + chat widget, opens http://127.0.0.1:8000
+```
+
+**Linux / macOS**
+
+```bash
+python3 ilm.py --setup    # picks Python 3.10-3.13 if installed; on Linux installs the small CPU-only torch
+python3 ilm.py
+```
+
+Faster alternative with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python .venv/bin/python -r requirements-backend.txt
+.venv/bin/python ilm.py
 ```
 
 Put the models in `models/gguf/`:
 - `persona-q4_k_m.gguf` - main chat model (port 8080)
 - `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (any `*Instruct*.gguf`) - stronger model for slides and solving (port 8081, optional)
 
-If you only have one model, it does both jobs. `py ilm.py --help` lists the options. Model logs go to `logs/`.
+If you only have one model, it does both jobs. `llama-server` is looked up in `tools/llama-bin/` and then on your `PATH`.
+No model yet? `ilm.py --no-llm` still starts the backend: file indexing, search and slide previews work, chat replies need a model.
+`ilm.py --help` lists the options. Model logs go to `logs/`.
 
 ## How the pieces fit
 
@@ -26,6 +46,7 @@ If you only have one model, it does both jobs. `py ilm.py --help` lists the opti
 | `desktop/` | React + Tauri desktop frontend (uses the same backend API) |
 | `app/` | Legacy Flutter frontend |
 | `ilm.py` | The one file that starts everything |
+| `benchmarks/`, `data/`, `training/` | Retrieval/latency benchmarks, persona dataset and fine-tuning scripts |
 
 Embed the widget on any page with `<script src="http://127.0.0.1:8000/ui/ilm-widget.js"></script>`.
 
@@ -33,20 +54,45 @@ Embed the widget on any page with `<script src="http://127.0.0.1:8000/ui/ilm-wid
 
 In the first terminal, start the backend:
 
-```powershell
-py ilm.py --no-browser
+```bash
+py ilm.py --no-browser        # Linux/macOS: python3 ilm.py --no-browser
 ```
 
 In a second terminal, start the desktop frontend:
 
-```powershell
+```bash
 cd desktop
-npm install
+npm install                   # or: pnpm install
 npm run tauri dev
 ```
 
-The desktop app requires the Rust MSVC toolchain and WebView2 on Windows. The browser widget remains available separately.
+Just want to look at the UI? `npm run dev` serves it at http://127.0.0.1:1420 in a normal browser (no Tauri/Rust needed).
+
+The desktop app needs Rust. On Windows also the MSVC toolchain and WebView2; on Linux the
+[Tauri system packages](https://v2.tauri.app/start/prerequisites/) (webkit2gtk etc.). The browser widget remains available separately.
 The Files picker can browse nested course folders (for example, Moodle → subject → week) and scope chat to the selected folder.
+
+## Slide previews
+
+Every answer that uses your lecture files shows the slides it used as **thumbnail cards** under the reply.
+Citations in the text such as `[Slide 7]` or `[Slide 7 of Lecture 5.pptx]` are clickable too, and after a
+"explain the whole lecture" walkthrough a **Preview** button opens the deck.
+
+The preview window has previous/next buttons (or ← / →), a filmstrip of every slide, and Esc to close.
+
+How slides become pictures (`backend/slide_images.py`, cached in `backend/cache/slides/`):
+
+| File | Rendered with |
+|---|---|
+| `.pdf` | pypdfium2, always exact |
+| `.pptx` | Microsoft PowerPoint (Windows) → else LibreOffice (`soffice`) → else Ilm's built-in drawer |
+
+The built-in drawer needs nothing extra: it draws titles, bullets, pictures, filled shapes, tables and SmartArt
+from the `.pptx` itself, so previews work on any laptop. It is close, not pixel-perfect (no theme colours,
+charts or EMF pictures); the preview says so and suggests installing LibreOffice for exact slides
+(`sudo pacman -S libreoffice-fresh`, `sudo apt install libreoffice-impress`, or libreoffice.org on Windows/macOS).
+
+Backend endpoints: `GET /slide/{file_id}/{n}/info` (text, title, slide count, `image`, `exact`) and `GET /slide/{file_id}/{n}.png`.
 
 ## Things to ask
 
@@ -55,3 +101,12 @@ The Files picker can browse nested course folders (for example, Moodle → subje
 - "explain everything in lecture 5" - slide-by-slide walkthrough
 - "solve the practice questions" - step-by-step solutions
 - "make notes from lecture 5 as docx" - saves a file you can download from the chat
+
+## Tests
+
+```bash
+cd backend
+../.venv/bin/python test_indexer.py      # Windows: ..\.venv\Scripts\python test_indexer.py
+../.venv/bin/python test_quiz_logic.py
+../.venv/bin/python test_chat.py         # end-to-end: needs the backend and a model running
+```

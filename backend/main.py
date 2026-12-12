@@ -868,7 +868,9 @@ async def slide_info(fid: str, num: int):
         "count": max(nums) if nums else 0,
         "title": here[0]["title"] if here else "",
         "text": "\n\n".join(c["text"] for c in here),
-        "image": path.lower().endswith(".pdf") or (path.lower().endswith(".pptx") and slide_images.can_render()),
+        "image": path.lower().endswith((".pdf", ".pptx")),
+        # False = a .pptx drawn by Ilm itself (no PowerPoint/LibreOffice): close to the slide, not exact
+        "exact": path.lower().endswith(".pdf") or slide_images.exact_render(),
     }
 
 

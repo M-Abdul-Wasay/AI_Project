@@ -13,10 +13,10 @@ import {
   Copy,
   FileText,
   FolderOpen,
+  Images,
   LoaderCircle,
   MessageSquarePlus,
   Minus,
-  SlidersHorizontal,
   Square,
   X,
 } from 'lucide-react'
@@ -31,8 +31,9 @@ const API = 'http://127.0.0.1:8000'
 const PANEL_TRANSITION_MS = 360
 
 type WindowLayout = 'bubble' | 'panel' | 'preview'
-type SlideRef = { fid: string; num: number; file: string }
+type SlideRef = { fid: string; num: number; file: string; source?: string }
 type LectureFileRef = { fid: string; name: string; kind: string }
+type FocusFile = { fid: string; name: string }
 type Folder = {
   id: string
   path: string
@@ -59,6 +60,7 @@ type Message = {
   progress?: { part: number; of: number }
   sources?: string[]
   slides?: SlideRef[]
+  focusFile?: FocusFile
   lectureFiles?: LectureFileRef[]
   filename?: string
   mode?: string
@@ -80,6 +82,7 @@ type SlideInfo = {
   title: string
   text: string
   image: boolean
+  exact?: boolean
 }
 type ChatEvent = {
   token?: string
@@ -88,6 +91,7 @@ type ChatEvent = {
   progress?: { part: number; of: number }
   sources?: string[]
   slides?: SlideRef[]
+  focus_file?: FocusFile
   files?: LectureFileRef[]
   filename?: string
   mode?: string
@@ -95,6 +99,42 @@ type ChatEvent = {
 }
 
 const freshSession = () => crypto.randomUUID()
+
+const slideImageUrl = (fid: string, num: number) =>
+  `${API}/slide/${encodeURIComponent(fid)}/${num}.png`
+
+/** Sources not already shown as a slide card (those cards say the same thing, with a picture). */
+const otherSources = (message: Message) => {
+  const carded = new Set((message.slides ?? []).map((reference) => reference.source))
+  return (message.sources ?? []).filter((source) => !carded.has(source))
+}
+
+const SLIDE_LINK = '#ilm-slide/'
+const citationPattern = /\[(slides?|pages?)\s+(\d+)(?:\s*(?:of|in|,|-|–)\s*([^\]\n]+?))?\]/gi
+
+const sameFile = (a: string, b: string) => {
+  const clean = (name: string) => name.toLowerCase().replace(/\.(pptx|pdf|docx)$/, '').trim()
+  return clean(a) === clean(b)
+}
+
+/** Turn "[Slide 7]" / "[Slide 7 of Lecture 5.pptx]" into links the preview can open. */
+function linkSlideCitations(text: string, slides: SlideRef[] = [], focus?: FocusFile) {
+  const files = new Map<string, string>()
+  slides.forEach((reference) => files.set(reference.fid, reference.file))
+  if (focus) files.set(focus.fid, focus.name)
+  if (files.size === 0) return text
+  return text.replace(citationPattern, (whole, _kind: string, num: string, file?: string) => {
+    let fid: string | undefined
+    if (file) {
+      fid = [...files].find(([, name]) => sameFile(name, file))?.[0]
+    } else {
+      fid = slides.find((reference) => reference.num === Number(num))?.fid
+        ?? focus?.fid
+        ?? (files.size === 1 ? [...files.keys()][0] : undefined)
+    }
+    return fid ? `[${whole.slice(1, -1)}](${SLIDE_LINK}${encodeURIComponent(fid)}/${num})` : whole
+  })
+}
 
 const relativeFolderParts = (root: string, path: string) =>
   path.slice(root.length).replace(/^[\\/]+/, '').split(/[\\/]+/).filter(Boolean)
@@ -223,6 +263,9 @@ function App() {
   const [slideInfo, setSlideInfo] = useState<SlideInfo | null>(null)
   const [slideLoading, setSlideLoading] = useState(false)
   const [slideImageFailed, setSlideImageFailed] = useState(false)
+  const [slideImageLoaded, setSlideImageLoaded] = useState(false)
+  const filmstripRef = useRef<HTMLDivElement>(null)
+  const slideRequest = useRef(0)
   const [copiedMessageId, setCopiedMessageId] = useState('')
   const [notice, setNotice] = useState('')
   const messagesRef = useRef<HTMLDivElement>(null)
@@ -465,7 +508,7 @@ function App() {
           folder_id: folderId || null,
           folder_path: folderId && folderPath ? folderPath : null,
           file_id: fileId ?? null,
-          model: strongModel ? 'strong' : 'main',
+          model: strongModel && health?.solver ? 'strong' : 'main',
         }),
       })
       if (!response.ok) {
@@ -500,6 +543,7 @@ function App() {
                     progress: event.progress ?? item.progress,
                     sources: event.done ? event.sources ?? [] : item.sources,
                     slides: event.done ? event.slides ?? [] : item.slides,
+                    focusFile: event.done ? event.focus_file : item.focusFile,
                     lectureFiles: event.done ? event.files ?? [] : item.lectureFiles,
                     filename: event.done ? event.filename : item.filename,
                     mode: event.done ? event.mode : item.mode,
@@ -575,10 +619,16 @@ function App() {
   }
 
   const openSlide = async (reference: SlideRef) => {
+    const request = ++slideRequest.current
+    const sameDeck = slide?.fid === reference.fid && slideInfo !== null
     setSlide(reference)
-    setSlideInfo(null)
     setSlideImageFailed(false)
-    setSlideLoading(true)
+    setSlideImageLoaded(false)
+    if (!sameDeck) {
+      // a different deck: start clean. Same deck: keep the filmstrip and count while the next slide loads
+      setSlideInfo(null)
+      setSlideLoading(true)
+    }
     if (!slide) {
       try {
         await resizeNativeWindow('preview')
@@ -595,11 +645,17 @@ function App() {
         `${API}/slide/${encodeURIComponent(reference.fid)}/${reference.num}/info`,
       )
       if (!response.ok) throw new Error(`Slide request failed (${response.status})`)
-      setSlideInfo((await response.json()) as SlideInfo)
+      const info = (await response.json()) as SlideInfo
+      if (request !== slideRequest.current) return // the user already moved on to another slide
+      setSlideInfo(info)
+      if (info.image && info.count > reference.num) {
+        // warm the cache so "next" is instant
+        new Image().src = slideImageUrl(reference.fid, reference.num + 1)
+      }
     } catch {
-      setNotice('Could not load that slide.')
+      if (request === slideRequest.current) setNotice('Could not load that slide.')
     } finally {
-      setSlideLoading(false)
+      if (request === slideRequest.current) setSlideLoading(false)
     }
   }
 
@@ -622,6 +678,12 @@ function App() {
     void openSlide({ ...slide, num: next })
   }
 
+  useEffect(() => {
+    filmstripRef.current
+      ?.querySelector<HTMLElement>('.filmstrip-item.active')
+      ?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })
+  }, [slide?.num, slideInfo?.count])
+
   const onComposerKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
@@ -631,6 +693,30 @@ function App() {
   }
 
   const selectedFolder = folders.find((folder) => folder.id === folderId)
+  const indexingFolder = folders.find((folder) => folder.state === 'indexing')
+  const status: { tone: string; label: string; hint: string } | null = !health
+    ? null
+    : !health.reachable
+      ? { tone: 'offline', label: 'Backend offline', hint: 'Start it with: python ilm.py' }
+      : !health.llm
+        ? { tone: 'offline', label: 'Model offline', hint: 'File search works. Answers need a model in models/gguf/.' }
+        : indexingFolder
+          ? {
+              tone: 'working',
+              label: `Learning ${indexingFolder.done ?? 0}/${indexingFolder.total ?? 0}`,
+              hint: `Reading files in ${indexingFolder.name}`,
+            }
+          : null
+  const fileCount = (selectedFolder ? [selectedFolder] : folders).reduce(
+    (total, folder) => total + (folder.files ?? 0),
+    0,
+  )
+  const scopeSummary = !health?.reachable
+    ? 'Ilm can’t reach its backend. Start it with python ilm.py.'
+    : fileCount
+      ? `Searching ${fileCount} file${fileCount === 1 ? '' : 's'} in ${selectedFolder ? selectedFolder.name : 'your library'}.`
+      : 'No files learned yet. Add a folder of slides to get started.'
+
   const selectedFolderLabel = selectedFolder
     ? [
         selectedFolder.name,
@@ -735,8 +821,14 @@ function App() {
                 <span className="brand-mark">
                   <img src="/ilm-mark.png" alt="" />
                 </span>
-                <span className="brand-title">ilm</span>
+                <span className="brand-title">Ilm</span>
               </div>
+              {status && (
+                <span className={`service-status ${status.tone}`} role="status" title={status.hint}>
+                  <span className="service-status-dot" />
+                  {status.label}
+                </span>
+              )}
               <button
                 className="icon-button close-button"
                 type="button"
@@ -749,7 +841,6 @@ function App() {
             </header>
 
             <div className="toolbar">
-              <span className="files-label">Files</span>
               <div
                 className={`folder-picker${folderMenuOpen ? ' open' : ''}`}
                 ref={folderPickerRef}
@@ -767,11 +858,6 @@ function App() {
                   <span className="folder-trigger-name">
                     {selectedFolderLabel}
                   </span>
-                  {selectedFolder?.state === 'indexing' && (
-                    <span className="folder-learning">
-                      {selectedFolder.done ?? 0}/{selectedFolder.total ?? 0}
-                    </span>
-                  )}
                   <ChevronDown className="folder-chevron" size={16} />
                 </button>
                 {folderMenuOpen && (
@@ -929,42 +1015,25 @@ function App() {
             >
               {messages.length === 0 ? (
                 <div className="welcome">
-                  <div className="welcome-content">
-                    <h1>Make sense of your lectures.</h1>
-                    <p>Ask a question about the files you’ve selected.</p>
-                    <div
-                      className="suggestions"
-                      role="group"
-                      aria-label="Suggested prompts"
-                    >
+                  <h1>Ask about your lectures</h1>
+                  <p>{scopeSummary}</p>
+                  <div className="suggestions" role="group" aria-label="Suggested prompts">
+                    {[
+                      { label: 'Show my lecture files', prompt: 'List my lecture files' },
+                      { label: 'Summarize my latest slides', prompt: "What's in my latest lecture slides?" },
+                      { label: 'Quiz me', prompt: 'Quiz me' },
+                    ].map((suggestion) => (
                       <button
                         className="suggestion-card"
                         type="button"
-                        onClick={() => void send("What's in my latest lecture slides?")}
+                        key={suggestion.label}
+                        disabled={busy}
+                        onClick={() => void send(suggestion.prompt)}
                       >
-                        <span className="suggestion-copy"><strong>Summarize recent slides</strong></span>
-                        <ChevronRight className="suggestion-arrow" size={16} />
+                        {suggestion.label}
+                        <ChevronRight size={15} />
                       </button>
-                      <button
-                        className="suggestion-card"
-                        type="button"
-                        onClick={() => {
-                          setDraft('Explain slide 5 of ')
-                          inputRef.current?.focus()
-                        }}
-                      >
-                        <span className="suggestion-copy"><strong>Explain a slide</strong></span>
-                        <ChevronRight className="suggestion-arrow" size={16} />
-                      </button>
-                      <button
-                        className="suggestion-card"
-                        type="button"
-                        onClick={() => void send('Quiz me')}
-                      >
-                        <span className="suggestion-copy"><strong>Quiz me</strong></span>
-                        <ChevronRight className="suggestion-arrow" size={16} />
-                      </button>
-                    </div>
+                    ))}
                   </div>
                 </div>
               ) : (
@@ -996,32 +1065,65 @@ function App() {
                             )}
                             {message.lectureFiles && message.lectureFiles.length > 0 ? (
                               <div className="lecture-results">
-                                <p>Choose a lecture to start a slide-by-slide explanation.</p>
+                                <p>Preview a lecture, or let Ilm explain it slide by slide.</p>
                                 {message.lectureFiles.map((file) => (
-                                  <button
-                                    className="lecture-result"
-                                    type="button"
-                                    key={file.fid}
-                                    disabled={busy}
-                                    onClick={() =>
-                                      void send('Explain the entire lecture slide by slide.', file.fid)
-                                    }
-                                  >
+                                  <div className="lecture-result" key={file.fid}>
                                     <FileText size={16} />
                                     <span className="lecture-result-name" title={file.name}>
                                       {file.name}
                                     </span>
-                                    <span className="lecture-result-kind">{file.kind}</span>
-                                    <span className="lecture-result-action">Explain</span>
-                                  </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void openSlide({ fid: file.fid, num: 1, file: file.name })}
+                                    >
+                                      Preview
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="primary"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void send(`Explain ${file.name} slide by slide.`, file.fid)
+                                      }
+                                    >
+                                      Explain
+                                    </button>
+                                  </div>
                                 ))}
                               </div>
                             ) : message.text ? (
                               <ReactMarkdown
                                 remarkPlugins={[remarkGfm, remarkMath]}
                                 rehypePlugins={[rehypeKatex]}
+                                components={{
+                                  a: ({ href, children }) => {
+                                    if (href?.startsWith(SLIDE_LINK)) {
+                                      const [fid, num] = href.slice(SLIDE_LINK.length).split('/')
+                                      const fileId = decodeURIComponent(fid)
+                                      const file =
+                                        message.slides?.find((reference) => reference.fid === fileId)?.file
+                                        ?? message.focusFile?.name
+                                        ?? ''
+                                      return (
+                                        <button
+                                          type="button"
+                                          className="inline-citation"
+                                          title="Open slide preview"
+                                          onClick={() => void openSlide({ fid: fileId, num: Number(num), file })}
+                                        >
+                                          {children}
+                                        </button>
+                                      )
+                                    }
+                                    return <a href={href} target="_blank" rel="noreferrer">{children}</a>
+                                  },
+                                }}
                               >
-                                {normalizeMathMarkdown(message.text)}
+                                {linkSlideCitations(
+                                  normalizeMathMarkdown(message.text),
+                                  message.slides,
+                                  message.focusFile,
+                                )}
                               </ReactMarkdown>
                             ) : null}
                             {message.error && (
@@ -1031,13 +1133,13 @@ function App() {
                               !message.pending &&
                               message.grounded === false && (
                                 <p className="grounding-note">
-                                  This reply wasn’t grounded in indexed course files. Verify any course-specific details.
+                                  Not based on your files. Double-check course-specific details.
                                 </p>
                               )}
-                            {message.sources && message.sources.length > 0 && (
+                            {otherSources(message).length > 0 && (
                               <div className="source-list" role="group" aria-label="Sources">
                                 <span className="source-list-label">Sources</span>
-                                {message.sources.map((source) => (
+                                {otherSources(message).map((source) => (
                                   <span className="source-chip" key={source}>
                                     <FileText size={12} />
                                     <span>{source}</span>
@@ -1056,21 +1158,55 @@ function App() {
                                 Download {message.filename}
                               </a>
                             )}
-                            {message.slides && message.slides.length > 0 && (
-                              <div className="citations">
+                            {!message.pending && message.slides && message.slides.length > 0 && (
+                              <div className="citations" role="group" aria-label="Cited slides">
                                 {message.slides.map((reference) => (
                                   <button
                                     type="button"
+                                    className="citation-card"
                                     key={`${reference.fid}-${reference.num}`}
                                     aria-label={`Open ${reference.file}, slide ${reference.num}`}
+                                    title={`${reference.file} · Slide ${reference.num}`}
                                     onClick={() => void openSlide(reference)}
                                   >
-                                    {reference.file} · Slide {reference.num}
+                                    <span className="citation-thumb">
+                                      <img
+                                        src={slideImageUrl(reference.fid, reference.num)}
+                                        alt=""
+                                        loading="lazy"
+                                        onError={(event) => {
+                                          event.currentTarget.style.display = 'none'
+                                        }}
+                                      />
+                                      <FileText size={16} />
+                                    </span>
+                                    <span className="citation-label">
+                                      <strong>Slide {reference.num}</strong>
+                                      <span>{reference.file}</span>
+                                    </span>
                                   </button>
                                 ))}
                               </div>
                             )}
-                            {message.text && !message.pending && (
+                            {!message.pending &&
+                              message.focusFile &&
+                              (!message.slides || message.slides.length === 0) && (
+                                <button
+                                  type="button"
+                                  className="file-result preview-file"
+                                  onClick={() =>
+                                    void openSlide({
+                                      fid: message.focusFile!.fid,
+                                      num: 1,
+                                      file: message.focusFile!.name,
+                                    })
+                                  }
+                                >
+                                  <Images size={15} />
+                                  Preview {message.focusFile.name}
+                                </button>
+                              )}
+                            {message.text && !message.pending && !message.lectureFiles?.length && (
                               <button
                                 className="copy-button"
                                 type="button"
@@ -1112,45 +1248,44 @@ function App() {
                   onChange={(event) => setDraft(event.target.value)}
                   onKeyDown={onComposerKeyDown}
                 />
-                <div className="model-picker">
-                  <button
-                    className={`composer-tool${strongModel ? ' selected' : ''}`}
-                    type="button"
-                    title={`Response mode: ${strongModel ? 'Strong' : 'Fast'}`}
-                    aria-label={`Response mode: ${strongModel ? 'Strong' : 'Fast'}`}
-                    aria-expanded={modelMenuOpen}
-                    onClick={() => setModelMenuOpen((value) => !value)}
-                  >
-                    <SlidersHorizontal size={18} />
-                  </button>
-                  {modelMenuOpen && (
-                    <div className="model-menu">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStrongModel(false)
-                          setModelMenuOpen(false)
-                        }}
-                      >
-                        <span>Fast response</span>
-                        <small>Quick answers</small>
-                        {!strongModel && <Check size={14} />}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!health?.solver}
-                        onClick={() => {
-                          setStrongModel(true)
-                          setModelMenuOpen(false)
-                        }}
-                      >
-                        <span>Strong response</span>
-                        <small>{health?.solver ? 'Deeper reasoning' : 'Not available'}</small>
-                        {strongModel && <Check size={14} />}
-                      </button>
-                    </div>
-                  )}
-                </div>
+                {health?.solver && (
+                  <div className="model-picker">
+                    <button
+                      className="composer-tool"
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={modelMenuOpen}
+                      aria-label={`Answer mode: ${strongModel ? 'Strong' : 'Fast'}`}
+                      onClick={() => setModelMenuOpen((value) => !value)}
+                    >
+                      {strongModel ? 'Strong' : 'Fast'}
+                      <ChevronDown size={13} />
+                    </button>
+                    {modelMenuOpen && (
+                      <div className="model-menu" role="menu">
+                        {[
+                          { strong: false, label: 'Fast', hint: 'Quick everyday answers' },
+                          { strong: true, label: 'Strong', hint: 'Slower, better at slides and solving' },
+                        ].map((option) => (
+                          <button
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={strongModel === option.strong}
+                            key={option.label}
+                            onClick={() => {
+                              setStrongModel(option.strong)
+                              setModelMenuOpen(false)
+                            }}
+                          >
+                            <span>{option.label}</span>
+                            <small>{option.hint}</small>
+                            {strongModel === option.strong && <Check size={14} />}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <button
                   className={`send-button${busy ? ' stop' : ''}`}
                   type="button"
@@ -1206,12 +1341,22 @@ function App() {
             {slideLoading ? (
               <div className="slide-empty"><LoaderCircle className="spin" /></div>
             ) : slideInfo?.image && !slideImageFailed ? (
-              <img
-                className="slide-image"
-                src={`${API}/slide/${encodeURIComponent(slide.fid)}/${slide.num}.png`}
-                alt={slideInfo.title || `${slideInfo.kind} ${slide.num}`}
-                onError={() => setSlideImageFailed(true)}
-              />
+              <>
+                {!slideImageLoaded && (
+                  <div className="slide-empty slide-rendering">
+                    <LoaderCircle className="spin" />
+                    <span>Rendering slide…</span>
+                  </div>
+                )}
+                <img
+                  className={`slide-image${slideImageLoaded ? ' loaded' : ''}`}
+                  key={`${slide.fid}-${slide.num}`}
+                  src={slideImageUrl(slide.fid, slide.num)}
+                  alt={slideInfo.title || `${slideInfo.kind} ${slide.num}`}
+                  onLoad={() => setSlideImageLoaded(true)}
+                  onError={() => setSlideImageFailed(true)}
+                />
+              </>
             ) : (
               <div className="slide-text">
                 <h2>{slideInfo?.title || `${slideInfo?.kind ?? 'Slide'} ${slide.num}`}</h2>
@@ -1219,9 +1364,31 @@ function App() {
               </div>
             )}
           </div>
+          {slideInfo?.image && slideInfo.count > 1 && (
+            <div className="filmstrip" ref={filmstripRef} role="list" aria-label="All slides">
+              {Array.from({ length: slideInfo.count }, (_, index) => index + 1).map((num) => (
+                <button
+                  type="button"
+                  role="listitem"
+                  key={num}
+                  className={`filmstrip-item${num === slide.num ? ' active' : ''}`}
+                  aria-label={`${slideInfo.kind === 'page' ? 'Page' : 'Slide'} ${num}`}
+                  aria-current={num === slide.num ? 'true' : undefined}
+                  onClick={() => num !== slide.num && void openSlide({ ...slide, num })}
+                >
+                  <img src={slideImageUrl(slide.fid, num)} alt="" loading="lazy" />
+                  <span>{num}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <footer className="slide-footer">
             <span>{slideInfo?.count ? `${slide.num} / ${slideInfo.count}` : 'Preview'}</span>
-            <span>Use ← and → to browse</span>
+            <span>
+              {slideInfo && slideInfo.image && slideInfo.exact === false
+                ? 'Approximate preview · install LibreOffice for exact slides'
+                : 'Use ← and → to browse'}
+            </span>
           </footer>
         </section>
       )}

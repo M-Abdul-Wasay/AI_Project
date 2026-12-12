@@ -64,6 +64,13 @@ def _py_version(exe):
 
 def _best_python():
     """Newest installed Python 3.10-3.13 (via the Windows `py` launcher), else the one running this file."""
+    if (3, 10) <= sys.version_info[:2] <= (3, 13):
+        return sys.executable
+    if os.name != "nt":                      # Linux/macOS: torch/chromadb lag behind the newest Python
+        for v in ("3.12", "3.11", "3.13", "3.10"):
+            exe = shutil.which(f"python{v}")
+            if exe:
+                return exe
     if sys.version_info[:2] >= (3, 10):
         return sys.executable
     for v in ("3.12", "3.11", "3.13", "3.10"):
@@ -102,6 +109,8 @@ def setup():
         subprocess.check_call([base, "-m", "venv", VENV])
     say("installing packages (first time can take 5-10 minutes: the slide search model needs torch) ...")
     _pip("--upgrade", "pip")
+    if sys.platform.startswith("linux"):     # default Linux torch bundles CUDA (GBs); Ilm only needs the CPU build
+        _pip("torch", "--index-url", "https://download.pytorch.org/whl/cpu")
     if not _pip("-r", REQS):
         say("setup could not finish - this is almost always the internet connection dropping. "
             "Just run  py ilm.py --setup  again: it continues where it stopped.")
