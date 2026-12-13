@@ -33,6 +33,14 @@ Put the models in `models/gguf/`:
 - `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (any `*Instruct*.gguf`) - stronger model for slides and solving (port 8081, optional)
 
 If you only have one model, it does both jobs. `llama-server` is looked up in `tools/llama-bin/` and then on your `PATH`.
+The llama.cpp binaries are not in the repo: download a CPU build from the
+[llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases) (Windows: `llama-*-bin-win-cpu-x64.zip`)
+and unzip it into `tools/llama-bin/`, or install `llama.cpp` with your package manager.
+
+Which folders Ilm may read is set by `allowed_roots` in `backend/library_settings.json`
+(default: Downloads, Documents, Desktop; the file is created on first run). The API only answers
+Ilm's own frontends (localhost pages and the Tauri app); to embed the widget on another site, set
+`ILM_ALLOWED_ORIGINS=https://that.site`.
 No model yet? `ilm.py --no-llm` still starts the backend: file indexing, search and slide previews work, chat replies need a model.
 `ilm.py --help` lists the options. Model logs go to `logs/`.
 
