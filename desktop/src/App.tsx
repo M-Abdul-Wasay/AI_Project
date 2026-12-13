@@ -255,6 +255,14 @@ function App() {
   const [browseLoading, setBrowseLoading] = useState(false)
   const [browseError, setBrowseError] = useState('')
   const [health, setHealth] = useState<Health | null>(null)
+  // What the desktop app did about the backend at launch (started it, or why it couldn't).
+  const [backendNote, setBackendNote] = useState<{ state: string; message: string; log?: string } | null>(null)
+  useEffect(() => {
+    if (!isTauri()) return
+    invoke<{ state: string; message: string; log?: string }>('backend_info')
+      .then(setBackendNote)
+      .catch(() => setBackendNote(null))
+  }, [])
   const [strongModel, setStrongModel] = useState(true)
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -697,7 +705,15 @@ function App() {
   const status: { tone: string; label: string; hint: string } | null = !health
     ? null
     : !health.reachable
-      ? { tone: 'offline', label: 'Backend offline', hint: 'Start it with: python ilm.py' }
+      ? backendNote?.state === 'starting'
+        ? { tone: 'working', label: 'Starting Ilm…', hint: backendNote.message }
+        : {
+            tone: 'offline',
+            label: 'Backend offline',
+            hint: backendNote && backendNote.state !== 'running'
+              ? `${backendNote.message}${backendNote.log ? ` (log: ${backendNote.log})` : ''}`
+              : 'Start it with: python ilm.py',
+          }
       : !health.llm
         ? { tone: 'offline', label: 'Model offline', hint: 'File search works. Answers need a model in models/gguf/.' }
         : indexingFolder
@@ -712,7 +728,9 @@ function App() {
     0,
   )
   const scopeSummary = !health?.reachable
-    ? 'Ilm can’t reach its backend. Start it with python ilm.py.'
+    ? backendNote && backendNote.state !== 'running'
+      ? backendNote.message
+      : 'Ilm can’t reach its backend. Start it with python ilm.py.'
     : fileCount
       ? `Searching ${fileCount} file${fileCount === 1 ? '' : 's'} in ${selectedFolder ? selectedFolder.name : 'your library'}.`
       : 'No files learned yet. Add a folder of slides to get started.'

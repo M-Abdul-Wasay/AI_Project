@@ -58,6 +58,23 @@ No model yet? `ilm.py --no-llm` still starts the backend: file indexing, search 
 
 Embed the widget on any page with `<script src="http://127.0.0.1:8000/ui/ilm-widget.js"></script>`.
 
+## Windows desktop app
+
+GitHub builds a Windows installer on every push that changes `desktop/`:
+open the repo's **Actions** tab → **Windows desktop app** → the latest run → download **Ilm-Windows-installer**,
+unzip it and run `Ilm_1.0.0_x64-setup.exe`.
+
+Before the first launch, set up Ilm once on that PC (this also tells the app where Ilm lives):
+
+```powershell
+py ilm.py --setup
+```
+
+and put a `.gguf` model in `models\gguf\` and `llama-server.exe` in `tools\llama-bin\` (see above).
+When the app opens it starts the backend and model by itself (log: `logs\desktop-backend.log`) and
+stops them when you quit it. If Ilm is already running, it just connects. To point it at another
+folder, set the `ILM_HOME` environment variable.
+
 ## Run the React + Tauri desktop frontend
 
 In the first terminal, start the backend:
