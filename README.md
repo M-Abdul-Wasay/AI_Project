@@ -156,9 +156,9 @@ answer-checking for quiz grading, and multilingual embeddings.
 
 | Member | Contribution |
 |---|---|
-| Rehma Eman | _to add_ |
-| Abdul Wasay | _to add_ |
-| Nehdia | _to add_ |
+| Rehma Eman | Chrome extension that downloads course files from the LMS (`Extension/`) |
+| Abdul Wasay | Backend (FastAPI, RAG pipeline, indexing), backend-frontend communication (API, streaming), QLoRA fine-tuning |
+| Nehdia | UI/UX design and the frontend (chat widget and desktop app interface) |
 
 ## Credits and licenses
 
