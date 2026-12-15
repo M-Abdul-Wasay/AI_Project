@@ -3,7 +3,7 @@
 Ilm reads your lecture slides (PPTX / PDF / DOCX) and explains them, solves practice questions, quizzes you
 and makes notes, running fully offline on a laptop CPU.
 
-**AI Semester Project** (CS-272 Artificial Intelligence) · Instructor: Dr. Sohail Iqbal · Video: _add YouTube link_ · License: [MIT](LICENSE)
+**AI Semester Project** (CS-272 Artificial Intelligence) · Instructor: Dr. Sohail Iqbal · Video: [youtu.be/yFlLexq4esw](https://youtu.be/yFlLexq4esw) · License: [MIT](LICENSE)
 
 | Team member | Reg. number |
 |---|---|
