@@ -1,0 +1,64 @@
+ILM DEMO PAGE: HOW IT WORKS
+
+What it is
+A single HTML file (ilm_demo.html) that shows what the Ilm study assistant
+interface could look like. It is a front-end prototype. The answers are
+pre-written sample text, and there is no AI model or server behind it.
+
+Layout
+- Left side: a map of six study topics drawn on an HTML canvas.
+- Right side: a chat panel with a status line, suggested questions, a
+  question box and the conversation.
+- On narrow screens the map moves above the chat.
+
+Files and tools
+Plain HTML, CSS and JavaScript in one file. No frameworks or libraries.
+Fonts (Fraunces, IBM Plex Sans, Noto Naskh Arabic) load from Google Fonts,
+with system fonts as the fallback if the computer is offline.
+
+The notes data
+An array called N holds the six topics: HMM and Viterbi, AVL trees, RSA,
+N-Queens as a CSP, Poisson and AES. Each topic has:
+- id and title (t)
+- keywords (k) used to match a question
+- a position (x, y) on the map, as a fraction of the canvas size
+- a short sample answer (a)
+A second array, E, lists which topics are linked to each other on the map.
+
+The map (canvas)
+- draw(t) runs every frame using requestAnimationFrame.
+- It draws the links, a ring with the Arabic word for knowledge in the
+  centre, and each topic as a dot with its label.
+- Each dot drifts slightly using sine and cosine of the time.
+- Topics in the set called act are highlighted in gold, pulse in size and
+  get a glow. Their links to the centre are drawn in gold too.
+- If the computer is set to reduce motion, the drifting and pulsing stop.
+
+Answering a question
+The ask(text) function handles every question:
+1. It shows the question as a chat bubble.
+2. It lowercases the text and finds every topic with a keyword inside it.
+3. Those topics become the active set, so they light up on the map.
+4. It joins the sample answers of the matching topics.
+5. If nothing matches, it shows a message saying the topic is not in the
+   notes yet.
+6. It types the answer out two characters at a time, then adds a line
+   listing the notes it used.
+A busy flag blocks a second question while an answer is still typing.
+
+Inputs
+- Four suggested-question buttons are created from an array and call ask().
+- The form's submit event calls ask() with the text box value, then clears it.
+
+Accessibility
+- Visible keyboard focus on all controls.
+- The chat area is announced to screen readers as it updates.
+- Reduced-motion setting is respected.
+- Works on phone-sized screens.
+
+Limits
+- Matching is simple keyword search, not language understanding.
+- Only the six sample topics are covered.
+- Nothing is saved, and nothing is sent anywhere.
+- To make it real, ask() would call a local model that searches the user's
+  own notes instead of reading from the array N.
