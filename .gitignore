@@ -22,3 +22,7 @@ output/
 
 # editor swap files
 *.swp
+
+# benchmark files that contain the text of course slides (kept local; public copies: benchmarks/questions*.jsonl)
+benchmarks/retrieval_questions*.jsonl
+benchmarks/results/answers.json

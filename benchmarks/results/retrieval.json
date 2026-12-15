@@ -1,0 +1,943 @@
+{
+  "questions": 60,
+  "k": 5,
+  "chunks": 968,
+  "systems": {
+    "BM25 keyword search (baseline)": {
+      "summary": {
+        "hit@1": 0.65,
+        "hit@3": 0.8166666666666667,
+        "hit@5": 0.8833333333333333,
+        "mrr@5": 0.74,
+        "file@5": 0.9333333333333333,
+        "ms_per_query": 1.3
+      },
+      "per_question": [
+        {
+          "query": "What are the rules for finding a parent, left child, and right child in the heap?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What are the deliverables for Tasks 2 and 4?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the requirements for creating the report in CS353?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What language did you create from scratch?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is WPA2-PSK and how does it work for Wi-Fi security?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does FTP use two connections for commands and data transfer?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What makes hypergeometric distribution different from binomial distribution?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the probability and average for the first internet order in 5% of orders?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What does the updater + AI do to collect new threats?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "When can we approximate a binomial distribution with a normal distribution?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the two objective lines for the WGC problem in two dimensions?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What did the Prophet do with the idols around the Kaaba?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What happens if packet 3 is lost and the receiver sends duplicate ACKs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What IP settings did Router0 configure for its LAN?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the process to build a Max Heap from the given array?",
+          "rank": 5,
+          "file_hit": true
+        },
+        {
+          "query": "What are some examples of count data?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What is the exact method to convert the 32-byte key for AES-256-ECB?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the pairs in the sample space for rolling two dice?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What should I do if a student with a duplicate roll number tries to enroll?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the constraints for producing glass windows?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What is the four-way handshake and why is it crucial in WPA2?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the expected directory structure for the project?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do we eliminate the entering basic variable from other equations?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the key conditions for a Poisson distribution?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the different types of joint distributions based on the number of random variables?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the coordinates of the point where the curve intersects the line?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "Which sorting algorithm is best for nearly sorted data?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What steps are taken to verify the certificate's validity and ensure public-key matching?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the time complexity of your selection sort function for finding the k-th smallest element?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What is the discrete probability distribution for X in a weighted coin toss?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the optimized version of Bubble Sort?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What local AI desktop core did you architect?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the constraint graph for the Australia map-coloring problem?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What constitutes a \"Meets Expectations\" grade in Lab 13?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does adding a salt affect password security?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do I configure a DHCP server on a router in Cisco Packet Tracer?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What is the array after two delete operations on [14, 13, 12, 10, 8]?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What steps are involved in the RSA encryption and decryption process?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does aging affect patient treatment order in critical care?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the TCP sender algorithms for slow start and congestion avoidance?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is another random variable of interest besides the number of events?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the objectives of Lab 10?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the time complexities for escalate and cancel operations?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "How many unique arrangements of 3 heads and 2 tails are there?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does hashing passwords with salts protect user accounts?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What does the histogram of the sampling distribution of the sample mean look like?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the main process involved in field measurement?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "Which statement is always true about the inorder successor's deletion process?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What happens during simultaneous close in TCP state transitions?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are salt and pepper in the context of secure password storage?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the first steps to start the course on HTB Labs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What extreme ascetic practices did some early Christians adopt?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What makes AVL trees self-balancing compared to ordinary BSTs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the difference between a plain queue and a binary min-heap in patient treatment?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the requirements for the YouTube video submission?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the key components of a successful AI project presentation?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the probability that the sixth person is the first to believe the rumour?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does aging affect patient priority in the system?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the cumulative probabilities for rolling a sum of 7 or less?",
+          "rank": 5,
+          "file_hit": true
+        },
+        {
+          "query": "What is the formula for calculating δₜ(j) in Viterbi recursion?",
+          "rank": 1,
+          "file_hit": true
+        }
+      ]
+    },
+    "Dense embeddings only": {
+      "summary": {
+        "hit@1": 0.65,
+        "hit@3": 0.7666666666666667,
+        "hit@5": 0.8666666666666667,
+        "mrr@5": 0.7241666666666666,
+        "file@5": 0.9166666666666666,
+        "ms_per_query": 52.5
+      },
+      "per_question": [
+        {
+          "query": "What are the rules for finding a parent, left child, and right child in the heap?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What are the deliverables for Tasks 2 and 4?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the requirements for creating the report in CS353?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What language did you create from scratch?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is WPA2-PSK and how does it work for Wi-Fi security?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does FTP use two connections for commands and data transfer?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What makes hypergeometric distribution different from binomial distribution?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the probability and average for the first internet order in 5% of orders?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What does the updater + AI do to collect new threats?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "When can we approximate a binomial distribution with a normal distribution?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the two objective lines for the WGC problem in two dimensions?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What did the Prophet do with the idols around the Kaaba?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What happens if packet 3 is lost and the receiver sends duplicate ACKs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What IP settings did Router0 configure for its LAN?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the process to build a Max Heap from the given array?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What are some examples of count data?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the exact method to convert the 32-byte key for AES-256-ECB?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the pairs in the sample space for rolling two dice?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What should I do if a student with a duplicate roll number tries to enroll?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the constraints for producing glass windows?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What is the four-way handshake and why is it crucial in WPA2?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the expected directory structure for the project?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do we eliminate the entering basic variable from other equations?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What are the key conditions for a Poisson distribution?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the different types of joint distributions based on the number of random variables?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the coordinates of the point where the curve intersects the line?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "Which sorting algorithm is best for nearly sorted data?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What steps are taken to verify the certificate's validity and ensure public-key matching?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the time complexity of your selection sort function for finding the k-th smallest element?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the discrete probability distribution for X in a weighted coin toss?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the optimized version of Bubble Sort?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What local AI desktop core did you architect?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the constraint graph for the Australia map-coloring problem?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What constitutes a \"Meets Expectations\" grade in Lab 13?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does adding a salt affect password security?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do I configure a DHCP server on a router in Cisco Packet Tracer?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What is the array after two delete operations on [14, 13, 12, 10, 8]?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What steps are involved in the RSA encryption and decryption process?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does aging affect patient treatment order in critical care?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the TCP sender algorithms for slow start and congestion avoidance?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is another random variable of interest besides the number of events?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What are the objectives of Lab 10?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What are the time complexities for escalate and cancel operations?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How many unique arrangements of 3 heads and 2 tails are there?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does hashing passwords with salts protect user accounts?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What does the histogram of the sampling distribution of the sample mean look like?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What is the main process involved in field measurement?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "Which statement is always true about the inorder successor's deletion process?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What happens during simultaneous close in TCP state transitions?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are salt and pepper in the context of secure password storage?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What are the first steps to start the course on HTB Labs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What extreme ascetic practices did some early Christians adopt?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What makes AVL trees self-balancing compared to ordinary BSTs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the difference between a plain queue and a binary min-heap in patient treatment?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What are the requirements for the YouTube video submission?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the key components of a successful AI project presentation?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the probability that the sixth person is the first to believe the rumour?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does aging affect patient priority in the system?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What are the cumulative probabilities for rolling a sum of 7 or less?",
+          "rank": 5,
+          "file_hit": true
+        },
+        {
+          "query": "What is the formula for calculating δₜ(j) in Viterbi recursion?",
+          "rank": 1,
+          "file_hit": true
+        }
+      ]
+    },
+    "Ilm hybrid search": {
+      "summary": {
+        "hit@1": 0.65,
+        "hit@3": 0.8,
+        "hit@5": 0.8666666666666667,
+        "mrr@5": 0.7325,
+        "file@5": 0.9,
+        "ms_per_query": 35.9
+      },
+      "per_question": [
+        {
+          "query": "What are the rules for finding a parent, left child, and right child in the heap?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What are the deliverables for Tasks 2 and 4?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the requirements for creating the report in CS353?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What language did you create from scratch?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is WPA2-PSK and how does it work for Wi-Fi security?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does FTP use two connections for commands and data transfer?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What makes hypergeometric distribution different from binomial distribution?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the probability and average for the first internet order in 5% of orders?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What does the updater + AI do to collect new threats?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "When can we approximate a binomial distribution with a normal distribution?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the two objective lines for the WGC problem in two dimensions?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What did the Prophet do with the idols around the Kaaba?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What happens if packet 3 is lost and the receiver sends duplicate ACKs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What IP settings did Router0 configure for its LAN?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the process to build a Max Heap from the given array?",
+          "rank": 5,
+          "file_hit": true
+        },
+        {
+          "query": "What are some examples of count data?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What is the exact method to convert the 32-byte key for AES-256-ECB?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the pairs in the sample space for rolling two dice?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What should I do if a student with a duplicate roll number tries to enroll?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the constraints for producing glass windows?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What is the four-way handshake and why is it crucial in WPA2?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the expected directory structure for the project?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do we eliminate the entering basic variable from other equations?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the key conditions for a Poisson distribution?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the different types of joint distributions based on the number of random variables?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the coordinates of the point where the curve intersects the line?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "Which sorting algorithm is best for nearly sorted data?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What steps are taken to verify the certificate's validity and ensure public-key matching?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the time complexity of your selection sort function for finding the k-th smallest element?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the discrete probability distribution for X in a weighted coin toss?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the optimized version of Bubble Sort?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What local AI desktop core did you architect?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the constraint graph for the Australia map-coloring problem?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What constitutes a \"Meets Expectations\" grade in Lab 13?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does adding a salt affect password security?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do I configure a DHCP server on a router in Cisco Packet Tracer?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the array after two delete operations on [14, 13, 12, 10, 8]?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What steps are involved in the RSA encryption and decryption process?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does aging affect patient treatment order in critical care?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the TCP sender algorithms for slow start and congestion avoidance?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is another random variable of interest besides the number of events?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What are the objectives of Lab 10?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What are the time complexities for escalate and cancel operations?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How many unique arrangements of 3 heads and 2 tails are there?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does hashing passwords with salts protect user accounts?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What does the histogram of the sampling distribution of the sample mean look like?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the main process involved in field measurement?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "Which statement is always true about the inorder successor's deletion process?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What happens during simultaneous close in TCP state transitions?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are salt and pepper in the context of secure password storage?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the first steps to start the course on HTB Labs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What extreme ascetic practices did some early Christians adopt?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What makes AVL trees self-balancing compared to ordinary BSTs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the difference between a plain queue and a binary min-heap in patient treatment?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What are the requirements for the YouTube video submission?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the key components of a successful AI project presentation?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What is the probability that the sixth person is the first to believe the rumour?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does aging affect patient priority in the system?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the cumulative probabilities for rolling a sum of 7 or less?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What is the formula for calculating δₜ(j) in Viterbi recursion?",
+          "rank": 1,
+          "file_hit": true
+        }
+      ]
+    }
+  }
+}

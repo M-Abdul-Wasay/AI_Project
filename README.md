@@ -3,13 +3,13 @@
 Ilm reads your lecture slides (PPTX / PDF / DOCX) and explains them, solves practice questions, quizzes you
 and makes notes, running fully offline on a laptop CPU.
 
-**AI Semester Project** · Instructor: Dr. Sohail Iqbal · Video: _add YouTube link_ · License: [MIT](LICENSE)
+**AI Semester Project** (CS-272 Artificial Intelligence) · Instructor: Dr. Sohail Iqbal · Video: _add YouTube link_ · License: [MIT](LICENSE)
 
 | Team member | Reg. number |
 |---|---|
-| _name_ | _reg no._ |
-| _name_ | _reg no._ |
-| _name_ | _reg no._ |
+| Rehma Eman | 574974 |
+| Abdul Wasay | 540478 |
+| Nehdia | 540841 |
 
 ## Contents
 
@@ -75,26 +75,76 @@ chunks, tagged with file name and slide number, then embedded.
 
 ## Evaluation and results
 
-Scripts are in `benchmarks/`:
+All numbers below were measured on one laptop (Intel Core Ultra, 22 threads, **CPU only**) against our test
+library of 58 course files (968 chunks). Scripts and raw outputs are in `benchmarks/`; rerun them with Ilm
+running (`py ilm.py`).
 
-- `evaluate_retrieval.py` - retrieval quality (hit rate / recall at k=5) on a set of questions with known
-  answer slides, compared with a simple keyword-search baseline.
-- `compare.py` - base `Qwen2.5-1.5B-Instruct` vs our fine-tuned model on the same prompts and settings
-  (examples in `benchmarks/results/compare.md`).
-- `latency.py` - time to first token and tokens per second on a laptop CPU.
+**Test set.** 60 slides were sampled across all files (`make_questions.py`), and the local Qwen2.5-3B model
+wrote one student-style question per slide, so the source slide is the known right answer
+(`retrieval_questions.jsonl`). Because those questions reuse the slide's own words, we also made a harder
+copy where every question is reworded in casual words that avoid the slide's terms
+(`paraphrase_questions.py`, `retrieval_questions_paraphrased.jsonl`). The full files contain the slides' text,
+so only the questions and their source slides are published (`benchmarks/questions*.jsonl`); run
+`make_questions.py` on your own library to rebuild them.
 
-| Metric | Baseline | Ilm |
+### 1. Retrieval: does search find the right slide? (`evaluate_retrieval.py`)
+
+Baseline: **BM25 keyword search** over the same chunks. Hit@k = the exact source slide (or an identical copy)
+is in the top k.
+
+| Questions | System | Hit@1 | Hit@3 | Hit@5 | MRR@5 |
+|---|---|---|---|---|---|
+| Original wording (60) | BM25 keyword search (baseline) | 65% | 82% | 88% | 0.740 |
+| | Dense embeddings only | 65% | 77% | 87% | 0.724 |
+| | **Ilm hybrid search** | 65% | 80% | 87% | 0.733 |
+| Reworded, as students ask (60) | BM25 keyword search (baseline) | 40% | 60% | 72% | 0.506 |
+| | Dense embeddings only | 53% | 73% | 78% | 0.636 |
+| | **Ilm hybrid search** | 47% | 72% | **78%** | 0.596 |
+
+When questions share the slide's words, keyword search is as good as anything (and the test favours it). When
+students word things their own way, keyword search drops 16 points at Hit@5, while embedding-based search
+(Ilm) keeps finding the slide: **78% vs 72% Hit@5 and MRR 0.60 vs 0.51**.
+
+### 2. Answers: is the final answer correct? (`evaluate_answers.py`)
+
+Same fine-tuned model in both rows; the baseline answers **without retrieval**. A local judge
+(Qwen2.5-3B, temperature 0) compares each answer with the source slide: correct = 1, partly = 0.5, wrong = 0.
+First 30 questions of the test set.
+
+| System | Score | Fully correct | Wrong | Right slide among its references | Avg time |
+|---|---|---|---|---|---|
+| Fine-tuned model, no retrieval (baseline) | 0.72 | 50% | 7% | n/a | 4 s |
+| **Ilm (retrieval + inline citations)** | **0.92** | **87%** | **3%** | 80% (right file 90%) | 43 s |
+
+Retrieval lifts fully-correct answers from 50% to 87%, and every Ilm answer points to the slides it used.
+The cost is time: Ilm writes longer, step-by-step answers (43 s on average on a CPU vs 4 s for a short
+ungrounded reply).
+
+### 3. Speed (`latency.py`)
+
+| Model (llama.cpp, Q4_K_M, CPU) | Time to first token | Tokens / second |
 |---|---|---|
-| _to be filled from the benchmark runs_ | | |
+| Fine-tuned Qwen2.5-1.5B (main) | 0.14 s | 21.0 |
+| Qwen2.5-3B (strong) | 0.24 s | 15.3 |
+
+Slide search takes 24 ms per question.
+
+Earlier qualitative examples of the base model vs our fine-tuned model are in `benchmarks/results/compare.md`.
 
 ## Analysis
 
 **What works:** answers grounded in the right slides with clickable references; whole-lecture walkthroughs;
 quizzes on a chosen lecture; fully offline on a CPU; slide previews even without PowerPoint.
 
-**What fails:** the small model sometimes grades a quiz answer wrongly or repeats a question; when the
-retrieved slides don't contain the answer it can still produce a confident general answer (Ilm then labels it
-"Not based on your files"); picture-heavy slides with no OCR-able text are hard to retrieve.
+**What fails** (real cases from the benchmark):
+- *Vague questions.* "What are the coordinates of the point where the curve intersects the line?" names no
+  course or file, so search picked a different linear-programming lab and the answer was wrong.
+- *Missing context.* "What is the expected directory structure for the project?" matched nothing; Ilm said it
+  didn't have the project details instead of guessing (safe, but not helpful).
+- *Close-but-not-exact slides.* For "build a Max Heap from the array" it used three other slides of the right
+  lecture, so the answer was only partly right.
+- The small model sometimes grades a quiz answer wrongly; picture-only slides with no OCR-able text are hard
+  to find; the judge model is itself a small LLM, so the answer scores are estimates.
 
 **Limitations:** CPU speed (a long answer takes tens of seconds); English slides only; the small context
 window limits how many slides one answer can use.
@@ -106,9 +156,9 @@ answer-checking for quiz grading, and multilingual embeddings.
 
 | Member | Contribution |
 |---|---|
-| _name_ | _e.g. backend, RAG pipeline, fine-tuning_ |
-| _name_ | _e.g. desktop app, UI_ |
-| _name_ | _e.g. dataset, evaluation, Chrome extension_ |
+| Rehma Eman | _to add_ |
+| Abdul Wasay | _to add_ |
+| Nehdia | _to add_ |
 
 ## Credits and licenses
 

@@ -1,0 +1,60 @@
+{"query": "What are the rules for finding a parent, left child, and right child in the heap?", "expected_source": "CS-250 Triage Queue Script.docx, section 7", "file": "CS-250 Triage Queue Script.docx"}
+{"query": "What are the deliverables for Tasks 2 and 4?", "expected_source": "CS272_Lab_12_Manual_Linear Programing.docx, section 21", "file": "CS272_Lab_12_Manual_Linear Programing.docx"}
+{"query": "What are the requirements for creating the report in CS353?", "expected_source": "Lab-11 CS-353 BSCS-15D.pdf, page 3", "file": "Lab-11 CS-353 BSCS-15D.pdf"}
+{"query": "What language did you create from scratch?", "expected_source": "muhammad_abdul_wasay_resume.pdf, page 1", "file": "muhammad_abdul_wasay_resume.pdf"}
+{"query": "What is WPA2-PSK and how does it work for Wi-Fi security?", "expected_source": "Lab-10 CS-353 BSCS-15D.pdf, page 2", "file": "Lab-10 CS-353 BSCS-15D.pdf"}
+{"query": "How does FTP use two connections for commands and data transfer?", "expected_source": "Lab 12 File Transfer Protocol (FTP) (1).docx, section 6", "file": "Lab 12 File Transfer Protocol (FTP) (1).docx"}
+{"query": "What makes hypergeometric distribution different from binomial distribution?", "expected_source": "18. Hypergeometric Distribution.pptx, slide 2", "file": "18. Hypergeometric Distribution.pptx"}
+{"query": "What is the probability and average for the first internet order in 5% of orders?", "expected_source": "20. Geometric Distribution.pptx, slide 8", "file": "20. Geometric Distribution.pptx"}
+{"query": "What does the updater + AI do to collect new threats?", "expected_source": "Vigil-Presentation.pptx, slide 4", "file": "Vigil-Presentation.pptx"}
+{"query": "When can we approximate a binomial distribution with a normal distribution?", "expected_source": "22. Normal Distribution.pptx, slide 24", "file": "22. Normal Distribution.pptx"}
+{"query": "What are the two objective lines for the WGC problem in two dimensions?", "expected_source": "11 Linear Programming in AI.pptx, slide 30", "file": "11 Linear Programming in AI.pptx"}
+{"query": "What did the Prophet do with the idols around the Kaaba?", "expected_source": "The World Before & After the Advent of Islam by Muhammad Ukasha Niazi.pdf, page 32", "file": "The World Before & After the Advent of Islam by Muhammad Ukasha Niazi.pdf"}
+{"query": "What happens if packet 3 is lost and the receiver sends duplicate ACKs?", "expected_source": "CN_Assignment_TCP_RFCs.docx, section 11", "file": "CN_Assignment_TCP_RFCs.docx"}
+{"query": "What IP settings did Router0 configure for its LAN?", "expected_source": "Lab_09_DHCP_Server_Report_Wasay.docx, section 7", "file": "Lab_09_DHCP_Server_Report_Wasay.docx"}
+{"query": "What is the process to build a Max Heap from the given array?", "expected_source": "Lecture 15 - Heaps.pptx, slide 13", "file": "Lecture 15 - Heaps.pptx"}
+{"query": "What are some examples of count data?", "expected_source": "19. Poisson Distribution.pptx, slide 4", "file": "19. Poisson Distribution.pptx"}
+{"query": "What is the exact method to convert the 32-byte key for AES-256-ECB?", "expected_source": "Lab-07 CS-353 BSCS-15DE.pdf, page 2", "file": "Lab-07 CS-353 BSCS-15DE.pdf"}
+{"query": "What are the pairs in the sample space for rolling two dice?", "expected_source": "23. Sampling Distribution of mean.pptx, slide 20", "file": "23. Sampling Distribution of mean.pptx"}
+{"query": "What should I do if a student with a duplicate roll number tries to enroll?", "expected_source": "Lab 09.docx, section 9", "file": "Lab 09.docx"}
+{"query": "What are the constraints for producing glass windows?", "expected_source": "Assignment 2 AI LP.pdf, page 2", "file": "Assignment 2 AI LP.pdf"}
+{"query": "What is the four-way handshake and why is it crucial in WPA2?", "expected_source": "Lab-10 CS-353 BSCS-15D.pdf, page 3", "file": "Lab-10 CS-353 BSCS-15D.pdf"}
+{"query": "What is the expected directory structure for the project?", "expected_source": "Assignment 2.docx, section 1", "file": "Assignment 2.docx"}
+{"query": "How do we eliminate the entering basic variable from other equations?", "expected_source": "11 Linear Programming in AI.pptx, slide 45", "file": "11 Linear Programming in AI.pptx"}
+{"query": "What are the key conditions for a Poisson distribution?", "expected_source": "19. Poisson Distribution.pptx, slide 6", "file": "19. Poisson Distribution.pptx"}
+{"query": "What are the different types of joint distributions based on the number of random variables?", "expected_source": "16. Joint Distributions.pptx, slide 2", "file": "16. Joint Distributions.pptx"}
+{"query": "What are the coordinates of the point where the curve intersects the line?", "expected_source": "Assignment 2 AI LP.pdf, page 4", "file": "Assignment 2 AI LP.pdf"}
+{"query": "Which sorting algorithm is best for nearly sorted data?", "expected_source": "Lecture 19 - Insertion Sort.pptx, slide 13", "file": "Lecture 19 - Insertion Sort.pptx"}
+{"query": "What steps are taken to verify the certificate's validity and ensure public-key matching?", "expected_source": "Assignment 2.docx, section 1", "file": "Assignment 2.docx"}
+{"query": "What is the time complexity of your selection sort function for finding the k-th smallest element?", "expected_source": "Lecture 18 - Selection Sort.pptx, slide 19", "file": "Lecture 18 - Selection Sort.pptx"}
+{"query": "What is the discrete probability distribution for X in a weighted coin toss?", "expected_source": "13. Discrete random variable and its probability distribution (1).pptx, slide 16", "file": "13. Discrete random variable and its probability distribution (1).pptx"}
+{"query": "What is the optimized version of Bubble Sort?", "expected_source": "Lecture 17 - Bubble Sort.pptx, slide 9", "file": "Lecture 17 - Bubble Sort.pptx"}
+{"query": "What local AI desktop core did you architect?", "expected_source": "muhammad_abdul_wasay_resume.pdf, page 2", "file": "muhammad_abdul_wasay_resume.pdf"}
+{"query": "What is the constraint graph for the Australia map-coloring problem?", "expected_source": "AI_Lab_CSP_NUST_Lab_Manual.docx, section 7", "file": "AI_Lab_CSP_NUST_Lab_Manual.docx"}
+{"query": "What constitutes a \"Meets Expectations\" grade in Lab 13?", "expected_source": "Lab-13_OEL CS-353 BSCS-15D.pdf, page 3", "file": "Lab-13_OEL CS-353 BSCS-15D.pdf"}
+{"query": "How does adding a salt affect password security?", "expected_source": "Lab-09 CS-353 BSCS-15D.pdf, page 3", "file": "Lab-09 CS-353 BSCS-15D.pdf"}
+{"query": "How do I configure a DHCP server on a router in Cisco Packet Tracer?", "expected_source": "Lab 09 Configuration of DHCP Server.docx, section 5", "file": "Lab 09 Configuration of DHCP Server.docx"}
+{"query": "What is the array after two delete operations on [14, 13, 12, 10, 8]?", "expected_source": "Lecture 15 - Heaps.pptx, slide 51", "file": "Lecture 15 - Heaps.pptx"}
+{"query": "What steps are involved in the RSA encryption and decryption process?", "expected_source": "Lab-08 CS-353 BSCS-15D.pdf, page 2", "file": "Lab-08 CS-353 BSCS-15D.pdf"}
+{"query": "How does aging affect patient treatment order in critical care?", "expected_source": "CS-250 Triage Queue Presentation (with script).pptx, slide 11", "file": "CS-250 Triage Queue Presentation (with script).pptx"}
+{"query": "What are the TCP sender algorithms for slow start and congestion avoidance?", "expected_source": "Assignment_2_TCP_RFCs.pdf, page 13", "file": "Assignment_2_TCP_RFCs.pdf"}
+{"query": "What is another random variable of interest besides the number of events?", "expected_source": "21. Exponential Distribution.pptx, slide 3", "file": "21. Exponential Distribution.pptx"}
+{"query": "What are the objectives of Lab 10?", "expected_source": "Lab 10 Wireless Access point Configuration.docx, section 6", "file": "Lab 10 Wireless Access point Configuration.docx"}
+{"query": "What are the time complexities for escalate and cancel operations?", "expected_source": "CS-250 Triage Queue Presentation (with script).pptx, slide 8", "file": "CS-250 Triage Queue Presentation (with script).pptx"}
+{"query": "How many unique arrangements of 3 heads and 2 tails are there?", "expected_source": "17. Binomial Distribution.pptx, slide 11", "file": "17. Binomial Distribution.pptx"}
+{"query": "How does hashing passwords with salts protect user accounts?", "expected_source": "Lab-09 CS-353 BSCS-15D.pdf, page 3", "file": "Lab-09 CS-353 BSCS-15D.pdf"}
+{"query": "What does the histogram of the sampling distribution of the sample mean look like?", "expected_source": "23. Sampling Distribution of mean.pptx, slide 12", "file": "23. Sampling Distribution of mean.pptx"}
+{"query": "What is the main process involved in field measurement?", "expected_source": "Network ass 1.pdf, page 2", "file": "Network ass 1.pdf"}
+{"query": "Which statement is always true about the inorder successor's deletion process?", "expected_source": "Lecture 13 - Binary Search Trees.pptx, slide 24", "file": "Lecture 13 - Binary Search Trees.pptx"}
+{"query": "What happens during simultaneous close in TCP state transitions?", "expected_source": "CN_Assignment_TCP_RFCs.docx, section 6", "file": "CN_Assignment_TCP_RFCs.docx"}
+{"query": "What are salt and pepper in the context of secure password storage?", "expected_source": "Lab-09 CS-353 BSCS-15D (1).pdf, page 2", "file": "Lab-09 CS-353 BSCS-15D (1).pdf"}
+{"query": "What are the first steps to start the course on HTB Labs?", "expected_source": "Lab-11 CS-353 BSCS-15D.pdf, page 2", "file": "Lab-11 CS-353 BSCS-15D.pdf"}
+{"query": "What extreme ascetic practices did some early Christians adopt?", "expected_source": "The World Before & After the Advent of Islam by Muhammad Ukasha Niazi.pdf, page 5", "file": "The World Before & After the Advent of Islam by Muhammad Ukasha Niazi.pdf"}
+{"query": "What makes AVL trees self-balancing compared to ordinary BSTs?", "expected_source": "Lecture 14 - AVL Trees.pptx, slide 8", "file": "Lecture 14 - AVL Trees.pptx"}
+{"query": "What is the difference between a plain queue and a binary min-heap in patient treatment?", "expected_source": "CS-250 Triage Queue Presentation.pptx, slide 2", "file": "CS-250 Triage Queue Presentation.pptx"}
+{"query": "What are the requirements for the YouTube video submission?", "expected_source": "AI Semester Project Instructions.pdf, page 3", "file": "AI Semester Project Instructions.pdf"}
+{"query": "What are the key components of a successful AI project presentation?", "expected_source": "AI Semester Project Instructions.pdf, page 2", "file": "AI Semester Project Instructions.pdf"}
+{"query": "What is the probability that the sixth person is the first to believe the rumour?", "expected_source": "20. Geometric Distribution.pptx, slide 7", "file": "20. Geometric Distribution.pptx"}
+{"query": "How does aging affect patient priority in the system?", "expected_source": "CS-250 Triage Queue Presentation.pptx, slide 10", "file": "CS-250 Triage Queue Presentation.pptx"}
+{"query": "What are the cumulative probabilities for rolling a sum of 7 or less?", "expected_source": "13. Discrete random variable and its probability distribution (1).pptx, slide 15", "file": "13. Discrete random variable and its probability distribution (1).pptx"}
+{"query": "What is the formula for calculating δₜ(j) in Viterbi recursion?", "expected_source": "HMM Viterbi Lab Practice.docx, section 9", "file": "HMM Viterbi Lab Practice.docx"}

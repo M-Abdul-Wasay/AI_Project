@@ -1,0 +1,943 @@
+{
+  "questions": 60,
+  "k": 5,
+  "chunks": 968,
+  "systems": {
+    "BM25 keyword search (baseline)": {
+      "summary": {
+        "hit@1": 0.4,
+        "hit@3": 0.6,
+        "hit@5": 0.7166666666666667,
+        "mrr@5": 0.5061111111111111,
+        "file@5": 0.8833333333333333,
+        "ms_per_query": 1.2
+      },
+      "per_question": [
+        {
+          "query": "How do I find a parent, left kid, and right kid in a heap?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What stuff do we need to make for Tasks 2 and 4?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "How do I make the report for CS353?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What programming language did you start from nothing?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "How does WPA2-PSK secure Wi-Fi networks?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do FTP commands and files share their own separate channels?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How is hypergeometric distribution different from binomial?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What's the chance and typical time for the first web purchase in every 5% of orders?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does the updater work to find new threats?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "Under what conditions is a binomial distribution roughly like a normal one?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the two main lines in a 2D WGC problem?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How did Muhammad handle the idols in and around the Kaaba?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "If packet 3 missing, how do receivers handle it with extra ACKs?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How did Router0 set up its LAN IP stuff?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do you make a Max Heap from this array?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "Any ideas of things that count, not measure?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do you turn a 32-byte key into AES-256-ECB format?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What pairs of numbers can show up when you roll two dice?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do I handle a duplicate roll number for a new student?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How do we make glass windows without breaking them?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "How does the four-way handshake work in WPA2 and why is it important?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What's the usual folder setup for this project?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do we remove a basic variable from other equations?",
+          "rank": 5,
+          "file_hit": true
+        },
+        {
+          "query": "What are the main things that make a Poisson distribution work?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What kinds of combined random variables exist?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "Where does this curvy line meet the straight line?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "Which sorting method works best when data is almost in order?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "How do we check if a certificate is legit and make sure the public key matches?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does finding the k-th smallest element with selection sort affect its time?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What kind of chance chart shows how likely each side of a biased coin flip is?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What's the faster way to sort stuff with Bubble Sort?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What desktop AI core did I design?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What's the graph for coloring Australia with no neighbors the same color?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What's the passing score like in Lab 13?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "How does salt make passwords harder to crack?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do I set up DHCP on a router in Cisco Packet Tracer?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What happens to the list after removing 13 and 12?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does RSA encryption and decryption work?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do older patients get treated differently in ICU?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "How do TCP slow start and congestion avoidance work?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What other interesting thing besides event counts are we looking at?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What were the goals of Lab 10?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What's the speed of escalate and cancel operations?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "How many different ways can you flip 3 heads and 2 tails?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do salts and hashes keep our login info safe?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How does the spread of sample means look in a bunch of experiments?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What's the big step in taking measurements in the field?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What happens to the inorder successor during deletion?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does TCP handle connections that are both close and sending data at the same time?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What are those extra characters added to passwords to make them safer?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do I begin the HTB Labs course?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What weird ways did early Christians try to be super holy?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "How do AVL trees stay balanced like magic, compared to regular BSTs?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "How do plain queues and binary min-heaps handle patient treatment differently?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What do I need to submit a good YouTube video?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do you make a great AI project presentation?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the odds the sixth person hears the rumor for the first time?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do older patients get more priority in the system?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What’s the chance of rolling a total of 7 or under?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do we find δₜ(j) in Viterbi decoding?",
+          "rank": 3,
+          "file_hit": true
+        }
+      ]
+    },
+    "Dense embeddings only": {
+      "summary": {
+        "hit@1": 0.5333333333333333,
+        "hit@3": 0.7333333333333333,
+        "hit@5": 0.7833333333333333,
+        "mrr@5": 0.6358333333333334,
+        "file@5": 0.8666666666666667,
+        "ms_per_query": 36.2
+      },
+      "per_question": [
+        {
+          "query": "How do I find a parent, left kid, and right kid in a heap?",
+          "rank": 5,
+          "file_hit": true
+        },
+        {
+          "query": "What stuff do we need to make for Tasks 2 and 4?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do I make the report for CS353?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What programming language did you start from nothing?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does WPA2-PSK secure Wi-Fi networks?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do FTP commands and files share their own separate channels?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How is hypergeometric distribution different from binomial?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What's the chance and typical time for the first web purchase in every 5% of orders?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does the updater work to find new threats?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "Under what conditions is a binomial distribution roughly like a normal one?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the two main lines in a 2D WGC problem?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How did Muhammad handle the idols in and around the Kaaba?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "If packet 3 missing, how do receivers handle it with extra ACKs?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How did Router0 set up its LAN IP stuff?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How do you make a Max Heap from this array?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "Any ideas of things that count, not measure?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do you turn a 32-byte key into AES-256-ECB format?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What pairs of numbers can show up when you roll two dice?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do I handle a duplicate roll number for a new student?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How do we make glass windows without breaking them?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How does the four-way handshake work in WPA2 and why is it important?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What's the usual folder setup for this project?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do we remove a basic variable from other equations?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What are the main things that make a Poisson distribution work?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What kinds of combined random variables exist?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "Where does this curvy line meet the straight line?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "Which sorting method works best when data is almost in order?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do we check if a certificate is legit and make sure the public key matches?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does finding the k-th smallest element with selection sort affect its time?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What kind of chance chart shows how likely each side of a biased coin flip is?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What's the faster way to sort stuff with Bubble Sort?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What desktop AI core did I design?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What's the graph for coloring Australia with no neighbors the same color?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What's the passing score like in Lab 13?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does salt make passwords harder to crack?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do I set up DHCP on a router in Cisco Packet Tracer?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What happens to the list after removing 13 and 12?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does RSA encryption and decryption work?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do older patients get treated differently in ICU?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How do TCP slow start and congestion avoidance work?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What other interesting thing besides event counts are we looking at?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What were the goals of Lab 10?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What's the speed of escalate and cancel operations?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How many different ways can you flip 3 heads and 2 tails?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do salts and hashes keep our login info safe?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does the spread of sample means look in a bunch of experiments?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What's the big step in taking measurements in the field?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What happens to the inorder successor during deletion?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does TCP handle connections that are both close and sending data at the same time?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are those extra characters added to passwords to make them safer?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "How do I begin the HTB Labs course?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What weird ways did early Christians try to be super holy?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do AVL trees stay balanced like magic, compared to regular BSTs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do plain queues and binary min-heaps handle patient treatment differently?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What do I need to submit a good YouTube video?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do you make a great AI project presentation?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the odds the sixth person hears the rumor for the first time?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do older patients get more priority in the system?",
+          "rank": 5,
+          "file_hit": true
+        },
+        {
+          "query": "What’s the chance of rolling a total of 7 or under?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do we find δₜ(j) in Viterbi decoding?",
+          "rank": 1,
+          "file_hit": true
+        }
+      ]
+    },
+    "Ilm hybrid search": {
+      "summary": {
+        "hit@1": 0.4666666666666667,
+        "hit@3": 0.7166666666666667,
+        "hit@5": 0.7833333333333333,
+        "mrr@5": 0.5955555555555555,
+        "file@5": 0.8833333333333333,
+        "ms_per_query": 36.4
+      },
+      "per_question": [
+        {
+          "query": "How do I find a parent, left kid, and right kid in a heap?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "What stuff do we need to make for Tasks 2 and 4?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do I make the report for CS353?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What programming language did you start from nothing?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does WPA2-PSK secure Wi-Fi networks?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How do FTP commands and files share their own separate channels?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How is hypergeometric distribution different from binomial?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What's the chance and typical time for the first web purchase in every 5% of orders?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does the updater work to find new threats?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "Under what conditions is a binomial distribution roughly like a normal one?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the two main lines in a 2D WGC problem?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How did Muhammad handle the idols in and around the Kaaba?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "If packet 3 missing, how do receivers handle it with extra ACKs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How did Router0 set up its LAN IP stuff?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do you make a Max Heap from this array?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "Any ideas of things that count, not measure?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do you turn a 32-byte key into AES-256-ECB format?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What pairs of numbers can show up when you roll two dice?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do I handle a duplicate roll number for a new student?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How do we make glass windows without breaking them?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How does the four-way handshake work in WPA2 and why is it important?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What's the usual folder setup for this project?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "How do we remove a basic variable from other equations?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are the main things that make a Poisson distribution work?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What kinds of combined random variables exist?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "Where does this curvy line meet the straight line?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "Which sorting method works best when data is almost in order?",
+          "rank": 4,
+          "file_hit": true
+        },
+        {
+          "query": "How do we check if a certificate is legit and make sure the public key matches?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does finding the k-th smallest element with selection sort affect its time?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What kind of chance chart shows how likely each side of a biased coin flip is?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What's the faster way to sort stuff with Bubble Sort?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What desktop AI core did I design?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What's the graph for coloring Australia with no neighbors the same color?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What's the passing score like in Lab 13?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does salt make passwords harder to crack?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do I set up DHCP on a router in Cisco Packet Tracer?",
+          "rank": 3,
+          "file_hit": true
+        },
+        {
+          "query": "What happens to the list after removing 13 and 12?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does RSA encryption and decryption work?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do older patients get treated differently in ICU?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How do TCP slow start and congestion avoidance work?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What other interesting thing besides event counts are we looking at?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What were the goals of Lab 10?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What's the speed of escalate and cancel operations?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How many different ways can you flip 3 heads and 2 tails?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do salts and hashes keep our login info safe?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does the spread of sample means look in a bunch of experiments?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "What's the big step in taking measurements in the field?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What happens to the inorder successor during deletion?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How does TCP handle connections that are both close and sending data at the same time?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "What are those extra characters added to passwords to make them safer?",
+          "rank": 5,
+          "file_hit": true
+        },
+        {
+          "query": "How do I begin the HTB Labs course?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What weird ways did early Christians try to be super holy?",
+          "rank": 2,
+          "file_hit": true
+        },
+        {
+          "query": "How do AVL trees stay balanced like magic, compared to regular BSTs?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do plain queues and binary min-heaps handle patient treatment differently?",
+          "rank": null,
+          "file_hit": false
+        },
+        {
+          "query": "What do I need to submit a good YouTube video?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do you make a great AI project presentation?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "What are the odds the sixth person hears the rumor for the first time?",
+          "rank": 1,
+          "file_hit": true
+        },
+        {
+          "query": "How do older patients get more priority in the system?",
+          "rank": 5,
+          "file_hit": true
+        },
+        {
+          "query": "What’s the chance of rolling a total of 7 or under?",
+          "rank": null,
+          "file_hit": true
+        },
+        {
+          "query": "How do we find δₜ(j) in Viterbi decoding?",
+          "rank": 3,
+          "file_hit": true
+        }
+      ]
+    }
+  }
+}
