@@ -8,7 +8,7 @@ indexer learns every .pptx/.pdf/.docx/.txt/.md inside it and keeps it up to date
   - progress is exposed per folder (queued / indexing 3 of 12 / ready) for the app to display.
 
 Settings live in backend/library_settings.json (created on first run).
-Folders can only be added from inside "allowed_roots" (default: your home folder).
+Folders can only be added from inside "allowed_roots" (default: Downloads, Documents, Desktop).
 """
 import hashlib
 import json
@@ -26,7 +26,7 @@ CFG_PATH = os.path.join(BASE, "library_settings.json")
 DB_PATH = os.path.join(BASE, "library.db")
 
 DEFAULT_CFG = {
-    "allowed_roots": ["~"],
+    "allowed_roots": ["~/Downloads", "~/Documents", "~/Desktop"],
     "extensions": [".pptx", ".pdf", ".docx", ".txt", ".md"],
     "interval_seconds": 300,
     "max_depth": 6,
@@ -148,11 +148,11 @@ def browse(path=""):
     cfg = load_cfg()
     roots = _roots(cfg)
     if not path:
-        items = [{"name": r, "path": r} for r in roots]
+        items = [{"name": os.path.basename(r) or r, "path": r} for r in roots if os.path.isdir(r)]
         home = os.path.expanduser("~")
         for sub in ("Downloads", "Documents", "Desktop"):
-            p = os.path.join(home, sub)
-            if os.path.isdir(p) and any(_within(p, r) for r in roots):
+            p = _real(os.path.join(home, sub))
+            if os.path.isdir(p) and p not in roots and any(_within(p, r) for r in roots):
                 items.append({"name": sub, "path": p})
         return {"path": "", "parent": None, "docs": 0, "dirs": items}
 

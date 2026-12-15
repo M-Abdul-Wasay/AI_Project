@@ -1435,6 +1435,7 @@ dependencies = [
 name = "ilm-desktop"
 version = "1.0.0"
 dependencies = [
+ "serde",
  "tauri",
  "tauri-build",
 ]

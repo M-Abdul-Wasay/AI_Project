@@ -9,3 +9,16 @@ app/build/
 logs/
 backend/uploads/
 backend/cache/
+
+# runtime data (rebuilt locally; may contain your chats and documents)
+backend/kb/
+backend/.chat_session
+backend/library_settings.json
+
+# large binaries: download separately (see README)
+tools/llama-bin/
+ilm-presentation/
+output/
+
+# editor swap files
+*.swp

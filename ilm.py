@@ -17,6 +17,7 @@ Options:
     --port 8000         backend port
     --threads 6         CPU threads per model
     --ctx 8192          context size per model (more = longer slides fit, but more RAM)
+    --parent-pid N      stop everything when process N exits (used by the desktop app)
 Env overrides: ILM_MAIN_MODEL, ILM_SOLVER_MODEL (paths to .gguf files), AUTO_INDEX=0, CHAT_MODEL=main
 """
 import argparse
@@ -64,6 +65,13 @@ def _py_version(exe):
 
 def _best_python():
     """Newest installed Python 3.10-3.13 (via the Windows `py` launcher), else the one running this file."""
+    if (3, 10) <= sys.version_info[:2] <= (3, 13):
+        return sys.executable
+    if os.name != "nt":                      # Linux/macOS: torch/chromadb lag behind the newest Python
+        for v in ("3.12", "3.11", "3.13", "3.10"):
+            exe = shutil.which(f"python{v}")
+            if exe:
+                return exe
     if sys.version_info[:2] >= (3, 10):
         return sys.executable
     for v in ("3.12", "3.11", "3.13", "3.10"):
@@ -102,6 +110,8 @@ def setup():
         subprocess.check_call([base, "-m", "venv", VENV])
     say("installing packages (first time can take 5-10 minutes: the slide search model needs torch) ...")
     _pip("--upgrade", "pip")
+    if sys.platform.startswith("linux"):     # default Linux torch bundles CUDA (GBs); Ilm only needs the CPU build
+        _pip("torch", "--index-url", "https://download.pytorch.org/whl/cpu")
     if not _pip("-r", REQS):
         say("setup could not finish - this is almost always the internet connection dropping. "
             "Just run  py ilm.py --setup  again: it continues where it stopped.")
@@ -183,6 +193,30 @@ def wait_for(urls, timeout=180):
         say(f"model at {u} is not ready yet; the backend will keep checking")
 
 
+def remember_home():
+    """Write this folder to ~/.ilm/home so the desktop app can find and start Ilm."""
+    try:
+        d = os.path.join(os.path.expanduser("~"), ".ilm")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "home"), "w", encoding="utf-8") as f:
+            f.write(ROOT)
+    except OSError:
+        pass
+
+
+def watch_parent(pid):
+    """The desktop app started us: shut down (models included) once it is closed."""
+    import psutil
+
+    def loop():
+        while psutil.pid_exists(pid):
+            time.sleep(2)
+        say("desktop app closed - stopping")
+        stop_children()
+        os._exit(0)
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def stop_children():
     for p in CHILDREN:
         if p.poll() is None:
@@ -204,12 +238,16 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--threads", type=int, default=max(2, min(6, (os.cpu_count() or 4) - 2)))
     ap.add_argument("--ctx", type=int, default=8192)
+    ap.add_argument("--parent-pid", type=int, help="exit when this process exits (desktop app)")
     args = ap.parse_args()
 
+    remember_home()
     if args.setup:
         setup()
         return
     ensure_env()
+    if args.parent_pid:
+        watch_parent(args.parent_pid)
 
     atexit.register(stop_children)
     if not args.no_llm:

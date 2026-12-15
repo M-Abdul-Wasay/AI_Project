@@ -135,8 +135,146 @@ fn set_window_region(window: tauri::WebviewWindow, layout: String) -> Result<(),
         .map_err(|error| error.to_string())
 }
 
+// ---------------------------------------------------------------- backend auto-start
+// When the app opens and nothing answers on 127.0.0.1:8000, it starts `ilm.py` from the Ilm folder.
+// The folder is found via ILM_HOME, then ~/.ilm/home (written by every `py ilm.py` run, so running
+// `py ilm.py --setup` once is enough), then the folders above this .exe (dev builds).
+// ilm.py gets --parent-pid and shuts itself and the models down when the app closes.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+#[derive(Clone, serde::Serialize)]
+struct BackendInfo {
+    /// "running" (was already up), "starting", "not_found", "failed"
+    state: String,
+    root: Option<String>,
+    log: Option<String>,
+    message: String,
+}
+
+struct BackendState(Mutex<BackendInfo>);
+
+fn backend_up() -> bool {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 8000));
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).is_ok()
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+fn is_ilm_root(path: &Path) -> bool {
+    path.join("ilm.py").is_file() && path.join("backend").is_dir()
+}
+
+fn find_ilm_root() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(env) = std::env::var_os("ILM_HOME") {
+        candidates.push(PathBuf::from(env));
+    }
+    if let Some(home) = home_dir() {
+        if let Ok(text) = std::fs::read_to_string(home.join(".ilm").join("home")) {
+            candidates.push(PathBuf::from(text.trim()));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        candidates.extend(exe.ancestors().skip(1).map(Path::to_path_buf));
+    }
+    candidates.into_iter().find(|path| is_ilm_root(path))
+}
+
+fn python_for(root: &Path) -> PathBuf {
+    let venv = if cfg!(windows) {
+        root.join(".venv").join("Scripts").join("python.exe")
+    } else {
+        root.join(".venv").join("bin").join("python")
+    };
+    if venv.is_file() {
+        venv
+    } else if cfg!(windows) {
+        PathBuf::from("py")
+    } else {
+        PathBuf::from("python3")
+    }
+}
+
+fn start_backend() -> BackendInfo {
+    if backend_up() {
+        return BackendInfo {
+            state: "running".into(),
+            root: None,
+            log: None,
+            message: "Ilm's backend is already running.".into(),
+        };
+    }
+    let Some(root) = find_ilm_root() else {
+        return BackendInfo {
+            state: "not_found".into(),
+            root: None,
+            log: None,
+            message: "Can't find the Ilm folder. Open a terminal in it and run: py ilm.py --setup".into(),
+        };
+    };
+    let logs = root.join("logs");
+    let _ = std::fs::create_dir_all(&logs);
+    let log_path = logs.join("desktop-backend.log");
+    let shown_root = Some(root.display().to_string());
+    let shown_log = Some(log_path.display().to_string());
+    let failed = |message: String| BackendInfo {
+        state: "failed".into(),
+        root: shown_root.clone(),
+        log: shown_log.clone(),
+        message,
+    };
+
+    let log = match std::fs::File::create(&log_path) {
+        Ok(file) => file,
+        Err(error) => return failed(format!("Can't write {}: {error}", log_path.display())),
+    };
+    let log_err = match log.try_clone() {
+        Ok(file) => file,
+        Err(error) => return failed(error.to_string()),
+    };
+
+    let mut command = std::process::Command::new(python_for(&root));
+    command
+        .arg(root.join("ilm.py"))
+        .args(["--no-browser", "--parent-pid", &std::process::id().to_string()])
+        .current_dir(&root)
+        .env("PYTHONUNBUFFERED", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(log)
+        .stderr(log_err);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    match command.spawn() {
+        Ok(_) => BackendInfo {
+            state: "starting".into(),
+            root: shown_root.clone(),
+            log: shown_log.clone(),
+            message: "Starting Ilm's backend and model. This takes up to a minute.".into(),
+        },
+        Err(error) => failed(format!(
+            "Couldn't start Python ({error}). Run once in the Ilm folder: py ilm.py --setup"
+        )),
+    }
+}
+
+#[tauri::command]
+fn backend_info(state: tauri::State<BackendState>) -> BackendInfo {
+    state.0.lock().map(|info| info.clone()).unwrap_or_else(|poisoned| poisoned.into_inner().clone())
+}
+
 fn main() {
+    let info = start_backend();
     tauri::Builder::default()
+        .manage(BackendState(Mutex::new(info)))
         .setup(|_app| {
             #[cfg(target_os = "windows")]
             {
@@ -149,7 +287,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![set_window_region, reveal_window])
+        .invoke_handler(tauri::generate_handler![set_window_region, reveal_window, backend_info])
         .run(tauri::generate_context!())
         .expect("error while running Ilm");
 }

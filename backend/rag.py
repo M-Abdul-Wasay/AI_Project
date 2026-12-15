@@ -17,6 +17,8 @@ import os
 import re
 import threading
 
+import slide_images
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 KB_PATH = os.path.join(BASE, "kb")
 COLLECTION = "lectures"
@@ -74,7 +76,7 @@ def warm_up():
 
 # ---------------------------------------------------------------- reading files
 def _slide_texts(shapes):
-    """Text from text boxes, TABLES and (nested) GROUPS of shapes."""
+    """Text from text boxes, TABLES, SMARTART and (nested) GROUPS of shapes."""
     for sh in shapes:
         try:
             if sh.shape_type == 6:                       # group of shapes
@@ -84,6 +86,9 @@ def _slide_texts(shapes):
             pass
         if getattr(sh, "has_text_frame", False) and sh.has_text_frame:
             yield sh.text_frame.text
+        diagram = slide_images.smartart_texts(sh)       # SmartArt boxes hold real slide text too
+        if diagram:
+            yield "\n".join(diagram)
         if getattr(sh, "has_table", False) and sh.has_table:
             for row in sh.table.rows:
                 yield " | ".join(c.text.strip() for c in row.cells)

@@ -29,7 +29,7 @@ import httpx
 import psutil
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -100,7 +100,34 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Ilm", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+# Only Ilm's own frontends may call the API from a browser. With allow_origins=["*"], any website
+# open in the browser could read the user's files through this local server.
+#   - the widget served from this server and the React dev server (any localhost port)
+#   - the Tauri desktop app (tauri://localhost on macOS/Linux, http(s)://tauri.localhost on Windows)
+# Extra origins (e.g. a page that embeds the widget): ILM_ALLOWED_ORIGINS="https://a.com,https://b.com"
+LOCAL_ORIGINS = r"^(https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?|tauri://localhost|https?://tauri\.localhost)$"
+EXTRA_ORIGINS = [o.strip().rstrip("/") for o in os.environ.get("ILM_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=EXTRA_ORIGINS, allow_origin_regex=LOCAL_ORIGINS,
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+def _host_ok(host: str) -> bool:
+    """Accept localhost names and raw IPs (LAN use with --host 0.0.0.0). Rejects other domain names,
+    which blocks DNS-rebinding: a website pointing its own domain at 127.0.0.1 to get around CORS."""
+    if host.startswith("["):                      # [::1]:8000
+        return True
+    name = host.rsplit(":", 1)[0].lower() if host.count(":") == 1 else host.lower()
+    if name in ("localhost", "testserver") or name.endswith(".localhost"):   # testserver: FastAPI TestClient
+        return True
+    return bool(re.fullmatch(r"[\d.]+", name) or ":" in name)   # IPv4 or bare IPv6
+
+
+@app.middleware("http")
+async def check_host(request, call_next):
+    if not _host_ok(request.headers.get("host", "")):
+        return JSONResponse({"detail": "Host not allowed"}, status_code=400)
+    return await call_next(request)
 if os.path.isdir(FRONTEND):
     app.mount("/ui", StaticFiles(directory=FRONTEND, html=True), name="ui")
 
@@ -1001,7 +1028,9 @@ async def slide_info(fid: str, num: int):
         "count": max(nums) if nums else 0,
         "title": here[0]["title"] if here else "",
         "text": "\n\n".join(c["text"] for c in here),
-        "image": path.lower().endswith(".pdf") or (path.lower().endswith(".pptx") and slide_images.can_render()),
+        "image": path.lower().endswith((".pdf", ".pptx")),
+        # False = a .pptx drawn by Ilm itself (no PowerPoint/LibreOffice): close to the slide, not exact
+        "exact": path.lower().endswith(".pdf") or slide_images.exact_render(),
     }
 
 
