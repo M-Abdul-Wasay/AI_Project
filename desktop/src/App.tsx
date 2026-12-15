@@ -9,15 +9,20 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Copy,
   FileText,
   FolderOpen,
+  History,
   LoaderCircle,
   MessageSquarePlus,
   Minus,
+  Pencil,
+  RefreshCw,
   SlidersHorizontal,
   Square,
+  Trash2,
   X,
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
@@ -63,6 +68,22 @@ type Message = {
   filename?: string
   mode?: string
   grounded?: boolean
+  citations?: Citation[]
+  // conversation tree: every edit or regenerate adds a sibling instead of overwriting
+  parent?: string | null
+  children?: string[]
+  prompt?: string // what was actually sent, when it differs from what is shown (hidden context)
+  fileId?: string
+}
+type Citation = { n: number; source: string; file: string; num: number | null; fid: string | null }
+type Chat = {
+  id: string
+  title: string
+  created: number
+  updated: number
+  nodes: Record<string, Message>
+  roots: string[]
+  active: Record<string, string> // parent id (or ROOT) -> the child shown
 }
 type Health = {
   reachable: boolean
@@ -92,9 +113,95 @@ type ChatEvent = {
   filename?: string
   mode?: string
   grounded?: boolean
+  citations?: Citation[]
+  text?: string // the final reply, when the server added inline citations after streaming
 }
 
-const freshSession = () => crypto.randomUUID()
+const CHATS_KEY = 'ilm.chats.v1'
+const ROOT = 'root'
+const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms))
+const nextFrame = () =>
+  new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+
+function loadChats(): Record<string, Chat> {
+  try {
+    const data = JSON.parse(localStorage.getItem(CHATS_KEY) ?? '{}') as Record<string, Chat>
+    for (const chat of Object.values(data)) {
+      for (const node of Object.values(chat.nodes)) {
+        if (!node.pending) continue
+        node.pending = false
+        if (!node.text && !node.error) node.error = 'This reply was interrupted.'
+      }
+    }
+    return data
+  } catch {
+    return {}
+  }
+}
+
+/** The branch on screen: from the first message, follow the chosen child at every step. */
+function thread(chat?: Chat): Message[] {
+  if (!chat) return []
+  const out: Message[] = []
+  let key = ROOT
+  let ids = chat.roots
+  while (ids.length) {
+    const chosen = chat.active[key]
+    const id = chosen && ids.includes(chosen) ? chosen : ids[ids.length - 1]
+    const node = chat.nodes[id]
+    if (!node) break
+    out.push(node)
+    key = id
+    ids = node.children ?? []
+  }
+  return out
+}
+
+/** Messages from the first one down to `id` (inclusive), following parents. */
+function pathTo(chat: Chat | undefined, id: string | null): Message[] {
+  const out: Message[] = []
+  let node = chat && id ? chat.nodes[id] : undefined
+  while (node) {
+    out.unshift(node)
+    node = node.parent ? chat?.nodes[node.parent] : undefined
+  }
+  return out
+}
+
+const siblingsOf = (chat: Chat, node: Message) =>
+  node.parent ? chat.nodes[node.parent]?.children ?? [] : chat.roots
+
+const historyFor = (path: Message[]) =>
+  path
+    .filter((item) => !item.pending && item.text.trim())
+    .map((item) => ({ role: item.role, content: item.prompt ?? item.text }))
+
+/** Turn [1], [2] into links the Markdown renderer shows as clickable reference numbers. */
+function linkCitations(text: string, citations?: Citation[]) {
+  if (!citations?.length) return text
+  const known = new Set(citations.map((citation) => citation.n))
+  let fence = false
+  return text.split('\n').map((line) => {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence
+    if (fence) return line
+    return line.replace(/\[(\d{1,2})\](?!\()/g, (match, n: string) =>
+      known.has(Number(n)) ? `[${n}](#cite-${n})` : match,
+    )
+  }).join('\n')
+}
+
+const citedNumbers = (text: string) =>
+  new Set([...text.matchAll(/\[(\d{1,2})\]/g)].map((match) => Number(match[1])))
+
+function timeAgo(when: number) {
+  const minutes = Math.round((Date.now() - when) / 60000)
+  if (minutes < 1) return 'Just now'
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours} h ago`
+  const days = Math.round(hours / 24)
+  return days === 1 ? 'Yesterday' : days < 7 ? `${days} days ago` : new Date(when).toLocaleDateString()
+}
 
 const relativeFolderParts = (root: string, path: string) =>
   path.slice(root.length).replace(/^[\\/]+/, '').split(/[\\/]+/).filter(Boolean)
@@ -169,6 +276,11 @@ function wrapBareParentheticalMath(line: string) {
 function normalizeMathMarkdown(text: string) {
   let codeFence = ''
   let displayMath = false
+  // LaTeX display delimiters \[ ... \] -> $$ ... $$ (Markdown would otherwise eat the backslashes)
+  text = text
+    .replace(/^([ \t]*)\\\[\s*$/gm, '$1$$$$')
+    .replace(/^([ \t]*)\\\]\s*$/gm, '$1$$$$')
+    .replace(/\\\[(.+?)\\\]/g, (_, body: string) => `$$${body.trim()}$$`)
   return text.split('\n').map((line) => {
     const fence = line.match(/^\s*(```+|~~~+)/)?.[1]
     if (fence) {
@@ -206,7 +318,13 @@ function normalizeMathMarkdown(text: string) {
 function App() {
   const [expanded, setExpanded] = useState(false)
   const [panelVisible, setPanelVisible] = useState(false)
-  const [messages, setMessages] = useState<Message[]>([])
+  const [chats, setChats] = useState<Record<string, Chat>>(loadChats)
+  const [chatId, setChatId] = useState<string | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [editingId, setEditingId] = useState('')
+  const [editDraft, setEditDraft] = useState('')
+  const [welcomeLeaving, setWelcomeLeaving] = useState(false)
+  const [collapsing, setCollapsing] = useState(false)
   const [folders, setFolders] = useState<Folder[]>([])
   const [folderId, setFolderId] = useState('')
   const [folderPath, setFolderPath] = useState('')
@@ -223,47 +341,49 @@ function App() {
   const [slideInfo, setSlideInfo] = useState<SlideInfo | null>(null)
   const [slideLoading, setSlideLoading] = useState(false)
   const [slideImageFailed, setSlideImageFailed] = useState(false)
+  const [slideImageLoaded, setSlideImageLoaded] = useState(false)
   const [copiedMessageId, setCopiedMessageId] = useState('')
   const [notice, setNotice] = useState('')
   const messagesRef = useRef<HTMLDivElement>(null)
   const folderPickerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const abortRef = useRef<AbortController | null>(null)
-  const sessionRef = useRef(freshSession())
   const windowTransitioning = useRef(false)
+  const chat = chatId ? chats[chatId] : undefined
+  const messages = thread(chat)
+  const inChat = messages.length > 0
 
-  const setNativeRegion = useCallback(async (layout: WindowLayout) => {
-    if (!isTauri()) return
-    await invoke('set_window_region', { layout })
-  }, [])
-
-  const resizeNativeWindow = useCallback(async (
-    layout: WindowLayout,
-    applyLayout?: () => void,
-    finishLayout?: () => void,
-  ) => {
-    if (!isTauri()) {
-      if (layout === 'bubble') {
-        if (applyLayout) flushSync(applyLayout)
-        await new Promise((resolve) => window.setTimeout(resolve, PANEL_TRANSITION_MS))
-        if (finishLayout) flushSync(finishLayout)
-      } else if (applyLayout) {
-        flushSync(applyLayout)
+  // keep every chat on disk (WebView storage survives restarts); debounced while a reply streams in
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(CHATS_KEY, JSON.stringify(chats))
+      } catch (error) {
+        console.warn('Unable to save chat history', error)
       }
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [chats])
+
+  /**
+   * Size the native window to a layout ('bubble' | 'panel' | 'preview'). The window is always
+   * exactly as big as what it shows. When it grows, Rust hides it; it is shown again only after
+   * the page has drawn at the new size (`beforeReveal` runs while hidden), so no old picture
+   * ever appears stretched across the screen.
+   */
+  const resizeNativeWindow = useCallback(async (layout: WindowLayout, beforeReveal?: () => void) => {
+    if (!isTauri()) {
+      if (beforeReveal) flushSync(beforeReveal)
       return
     }
-
-    if (layout === 'bubble') {
-      if (applyLayout) flushSync(applyLayout)
-      await new Promise((resolve) => window.setTimeout(resolve, PANEL_TRANSITION_MS))
-      if (finishLayout) flushSync(finishLayout)
-      await setNativeRegion(layout)
-      return
+    try {
+      await invoke('set_window_region', { layout })
+      if (beforeReveal) flushSync(beforeReveal)
+      await sleep(50)
+    } finally {
+      await invoke('reveal_window')
     }
-
-    await setNativeRegion(layout)
-    if (applyLayout) flushSync(applyLayout)
-  }, [setNativeRegion])
+  }, [])
 
   const positionTopRight = async () => {
     if (!isTauri()) return
@@ -296,7 +416,7 @@ function App() {
     const showAtCorner = async () => {
       if (!isTauri()) return
       const appWindow = getCurrentWindow()
-      await setNativeRegion('bubble')
+      await invoke('set_window_region', { layout: 'bubble' })
       const monitor = (await primaryMonitor()) ?? (await currentMonitor())
       if (!monitor || cancelled) {
         await appWindow.show()
@@ -321,7 +441,7 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [setNativeRegion])
+  }, [])
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -378,7 +498,7 @@ function App() {
   useEffect(() => {
     const container = messagesRef.current
     if (container) container.scrollTop = container.scrollHeight
-  }, [messages])
+  }, [chats, chatId])
 
   useEffect(() => {
     const textarea = inputRef.current
@@ -388,68 +508,74 @@ function App() {
     textarea.style.overflowY = textarea.scrollHeight > 108 ? 'auto' : 'hidden'
   }, [draft])
 
+  /** Open: the window grows (hidden) to the panel's size, then the bubble grows into the panel. */
   const expand = async () => {
     if (expanded || windowTransitioning.current) return
     windowTransitioning.current = true
     try {
-      await resizeNativeWindow('panel', () => {
+      await resizeNativeWindow('panel')
+      await nextFrame()
+      flushSync(() => {
         setPanelVisible(true)
         setExpanded(true)
       })
-      windowTransitioning.current = false
       window.setTimeout(() => inputRef.current?.focus(), PANEL_TRANSITION_MS + 40)
     } catch (error) {
-      windowTransitioning.current = false
       console.error('Unable to expand Ilm', error)
       setNotice('Could not open the Ilm panel.')
+    } finally {
+      windowTransitioning.current = false
     }
   }
 
-  const collapse = () => {
+  /** Close: the panel shrinks back into the bubble (same motion as opening), then the window shrinks. */
+  const collapse = async () => {
     if (!expanded || windowTransitioning.current) return
     windowTransitioning.current = true
-    void resizeNativeWindow('bubble', () => {
-      setExpanded(false)
-      setModelMenuOpen(false)
-    }, () => {
-      setPanelVisible(false)
-      setSlide(null)
-      setSlideInfo(null)
+    setModelMenuOpen(false)
+    setFolderMenuOpen(false)
+    try {
+      if (slide) {
+        await resizeNativeWindow('panel')
+        flushSync(() => {
+          setSlide(null)
+          setSlideInfo(null)
+        })
+      }
+      // the opening played backwards: the panel shrinks into the bubble while its contents fade
+      flushSync(() => {
+        setCollapsing(true)
+        setExpanded(false)
+      })
+      await sleep(PANEL_TRANSITION_MS + 20)
+      flushSync(() => {
+        setPanelVisible(false)
+        setCollapsing(false)
+      })
+      await resizeNativeWindow('bubble')
+    } catch (error) {
+      console.error('Unable to collapse Ilm', error)
+      setCollapsing(false)
+      setNotice('Could not resize the Ilm window.')
+    } finally {
+      windowTransitioning.current = false
+    }
+  }
+
+  const updateNode = (cid: string, id: string, change: (node: Message) => Partial<Message>) => {
+    setChats((all) => {
+      const target = all[cid]?.nodes[id]
+      if (!target) return all
+      return {
+        ...all,
+        [cid]: { ...all[cid], nodes: { ...all[cid].nodes, [id]: { ...target, ...change(target) } } },
+      }
     })
-      .catch((error: unknown) => {
-        console.error('Unable to collapse Ilm', error)
-        setNotice('Could not resize the Ilm window.')
-      })
-      .finally(() => {
-        windowTransitioning.current = false
-      })
   }
 
-  const patchMessage = (id: string, patch: Partial<Message>) => {
-    setMessages((items) =>
-      items.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-    )
-  }
-
-  const send = async (override?: string, fileId?: string) => {
-    const text = (override ?? draft).trim()
-    if (!text || busy) return
-
-    const userMessage: Message = {
-      id: crypto.randomUUID(),
-      role: 'user',
-      text,
-    }
-    const assistantMessage: Message = {
-      id: crypto.randomUUID(),
-      role: 'assistant',
-      text: '',
-      pending: true,
-    }
-    setMessages((items) => [...items, userMessage, assistantMessage])
-    setDraft('')
+  /** Stream one reply from /chat into the assistant message `aid` of chat `cid`. */
+  const streamReply = async (cid: string, aid: string, body: Record<string, unknown>) => {
     setBusy(true)
-
     const controller = new AbortController()
     abortRef.current = controller
     let replyText = ''
@@ -460,19 +586,18 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          session_id: sessionRef.current,
-          text,
+          session_id: cid,
           folder_id: folderId || null,
           folder_path: folderId && folderPath ? folderPath : null,
-          file_id: fileId ?? null,
           model: strongModel ? 'strong' : 'main',
+          ...body,
         }),
       })
       if (!response.ok) {
         let detail = `Ilm returned an error (${response.status}).`
         try {
-          const body = (await response.json()) as { detail?: string }
-          if (typeof body.detail === 'string' && body.detail) detail = body.detail
+          const data = (await response.json()) as { detail?: string }
+          if (typeof data.detail === 'string' && data.detail) detail = data.detail
         } catch {
           // Keep the readable status message when the server response isn't JSON.
         }
@@ -490,24 +615,18 @@ function App() {
           const event = JSON.parse(dataLine.slice(5).trim()) as ChatEvent
           if (event.done) streamCompleted = true
           replyText += event.token ?? ''
-          setMessages((items) =>
-            items.map((item) =>
-              item.id === assistantMessage.id
-                ? {
-                    ...item,
-                    text: item.text + (event.token ?? ''),
-                    error: event.error ?? item.error,
-                    progress: event.progress ?? item.progress,
-                    sources: event.done ? event.sources ?? [] : item.sources,
-                    slides: event.done ? event.slides ?? [] : item.slides,
-                    lectureFiles: event.done ? event.files ?? [] : item.lectureFiles,
-                    filename: event.done ? event.filename : item.filename,
-                    mode: event.done ? event.mode : item.mode,
-                    grounded: event.done ? event.grounded : item.grounded,
-                  }
-                : item,
-            ),
-          )
+          updateNode(cid, aid, (item) => ({
+            text: event.done && event.text ? event.text : item.text + (event.token ?? ''),
+            error: event.error ?? item.error,
+            progress: event.progress ?? item.progress,
+            sources: event.done ? event.sources ?? [] : item.sources,
+            slides: event.done ? event.slides ?? [] : item.slides,
+            lectureFiles: event.done ? event.files ?? [] : item.lectureFiles,
+            filename: event.done ? event.filename : item.filename,
+            mode: event.done ? event.mode : item.mode,
+            grounded: event.done ? event.grounded : item.grounded,
+            citations: event.done ? event.citations ?? [] : item.citations,
+          }))
         } catch (error) {
           console.warn('Ignoring malformed chat event', error)
         }
@@ -528,40 +647,171 @@ function App() {
       buffer += decoder.decode()
       if (buffer.trim()) handleEventBlock(buffer)
       if (!streamCompleted) {
-        patchMessage(assistantMessage.id, {
+        updateNode(cid, aid, () => ({
           error: 'The response ended before it finished. Please try again.',
-        })
+        }))
       }
     } catch (error) {
       const stopped = error instanceof DOMException && error.name === 'AbortError'
-      patchMessage(assistantMessage.id, {
+      updateNode(cid, aid, () => ({
         ...(stopped ? { text: `${replyText}\n\n_(stopped)_` } : {}),
         error: stopped
           ? undefined
           : error instanceof Error && error.message !== 'Failed to fetch'
             ? error.message
             : 'Could not reach Ilm. Start the backend with `py ilm.py`.',
-      })
+      }))
     } finally {
-      patchMessage(assistantMessage.id, { pending: false })
+      updateNode(cid, aid, () => ({ pending: false }))
       abortRef.current = null
       setBusy(false)
     }
   }
 
-  const newChat = async () => {
-    abortRef.current?.abort()
-    try {
-      await fetch(`${API}/reset/${encodeURIComponent(sessionRef.current)}`, {
-        method: 'POST',
-      })
-    } catch (error) {
-      console.warn('Unable to reset the previous session', error)
+  /**
+   * Send a message. `prompt` is hidden context: it is what the model receives while `text` is what the
+   * chat shows. `parentId` (for edits) puts the message under an earlier point of the conversation,
+   * as a new branch next to the old one.
+   */
+  const send = async (
+    override?: string,
+    fileId?: string,
+    options: { prompt?: string; parentId?: string | null } = {},
+  ) => {
+    const text = (override ?? draft).trim()
+    if (!text || busy) return
+
+    let cid = chatId && chats[chatId] ? chatId : null
+    const now = Date.now()
+    if (!cid) {
+      setHistoryOpen(false)
+      setWelcomeLeaving(true) // the welcome title fades out first, then the chat (and the corner logo) come in
+      await sleep(240)
+      const newId = crypto.randomUUID()
+      cid = newId
+      setChats((all) => ({
+        ...all,
+        [newId]: { id: newId, title: text.slice(0, 80), created: now, updated: now, nodes: {}, roots: [], active: {} },
+      }))
+      setChatId(newId)
     }
-    const nextSession = freshSession()
-    sessionRef.current = nextSession
-    setMessages([])
+    const parentId = options.parentId !== undefined
+      ? options.parentId
+      : messages.length ? messages[messages.length - 1].id : null
+    const history = historyFor(pathTo(chats[cid], parentId))
+    const uid = crypto.randomUUID()
+    const aid = crypto.randomUUID()
+    const target = cid
+    setChats((all) => {
+      const current = all[target]
+      const nodes: Record<string, Message> = {
+        ...current.nodes,
+        [uid]: { id: uid, role: 'user', text, prompt: options.prompt, fileId, parent: parentId, children: [aid] },
+        [aid]: { id: aid, role: 'assistant', text: '', pending: true, parent: uid, children: [] },
+      }
+      let roots = current.roots
+      if (parentId && nodes[parentId]) {
+        nodes[parentId] = { ...nodes[parentId], children: [...(nodes[parentId].children ?? []), uid] }
+      } else {
+        roots = [...roots, uid]
+      }
+      return {
+        ...all,
+        [target]: {
+          ...current,
+          nodes,
+          roots,
+          active: { ...current.active, [parentId ?? ROOT]: uid, [uid]: aid },
+          updated: now,
+        },
+      }
+    })
     setDraft('')
+    setWelcomeLeaving(false)
+    await streamReply(target, aid, {
+      text: options.prompt ?? text,
+      file_id: fileId ?? null,
+      history,
+    })
+  }
+
+  /** Ask again: a new reply next to the old one, with arrows to flip between them. */
+  const regenerate = async (reply: Message) => {
+    if (!chat || busy || !reply.parent) return
+    const question = chat.nodes[reply.parent]
+    if (!question) return
+    const cid = chat.id
+    const aid = crypto.randomUUID()
+    setChats((all) => {
+      const current = all[cid]
+      const asked = current.nodes[question.id]
+      return {
+        ...all,
+        [cid]: {
+          ...current,
+          nodes: {
+            ...current.nodes,
+            [aid]: { id: aid, role: 'assistant', text: '', pending: true, parent: question.id, children: [] },
+            [question.id]: { ...asked, children: [...(asked.children ?? []), aid] },
+          },
+          active: { ...current.active, [question.id]: aid },
+          updated: Date.now(),
+        },
+      }
+    })
+    await streamReply(cid, aid, {
+      text: question.prompt ?? question.text,
+      file_id: question.fileId ?? null,
+      history: historyFor(pathTo(chat, question.parent ?? null)),
+    })
+  }
+
+  const startEdit = (message: Message) => {
+    setEditingId(message.id)
+    setEditDraft(message.text)
+  }
+
+  const saveEdit = (message: Message) => {
+    const text = editDraft.trim()
+    setEditingId('')
+    if (!text || text === message.text.trim()) return
+    void send(text, message.fileId, { parentId: message.parent ?? null })
+  }
+
+  const switchBranch = (message: Message, delta: number) => {
+    if (!chat || busy) return
+    const siblings = siblingsOf(chat, message)
+    const next = siblings[siblings.indexOf(message.id) + delta]
+    if (!next) return
+    setChats((all) => ({
+      ...all,
+      [chat.id]: { ...all[chat.id], active: { ...all[chat.id].active, [message.parent ?? ROOT]: next } },
+    }))
+  }
+
+  const newChat = () => {
+    abortRef.current?.abort()
+    setChatId(null)
+    setHistoryOpen(false)
+    setEditingId('')
+    setDraft('')
+  }
+
+  const openChat = (id: string) => {
+    if (busy) abortRef.current?.abort()
+    setChatId(id)
+    setHistoryOpen(false)
+    setEditingId('')
+  }
+
+  const deleteChat = (id: string) => {
+    setChats((all) => {
+      const rest = { ...all }
+      delete rest[id]
+      return rest
+    })
+    if (chatId === id) setChatId(null)
+    void fetch(`${API}/reset/${encodeURIComponent(id)}`, { method: 'POST' }).catch(() => undefined)
   }
 
   const copyMessage = async (message: Message) => {
@@ -575,11 +825,15 @@ function App() {
   }
 
   const openSlide = async (reference: SlideRef) => {
-    setSlide(reference)
-    setSlideInfo(null)
-    setSlideImageFailed(false)
-    setSlideLoading(true)
-    if (!slide) {
+    const opening = !slide
+    flushSync(() => {
+      setSlide(reference)
+      setSlideInfo(null)
+      setSlideImageFailed(false)
+      setSlideImageLoaded(false)
+      setSlideLoading(true)
+    })
+    if (opening) {
       try {
         await resizeNativeWindow('preview')
       } catch (error) {
@@ -605,11 +859,14 @@ function App() {
 
   const closeSlide = async () => {
     if (!slide) return
-    setSlide(null)
-    setSlideInfo(null)
     try {
+      // shrink first (the preview just slides out of the window), then remove it
       await resizeNativeWindow('panel')
+      setSlide(null)
+      setSlideInfo(null)
     } catch (error) {
+      setSlide(null)
+      setSlideInfo(null)
       console.error('Unable to close the slide preview', error)
       setNotice('Could not resize the Ilm window.')
     }
@@ -707,8 +964,16 @@ function App() {
           setModelMenuOpen(false)
           return
         }
+        if (editingId) {
+          setEditingId('')
+          return
+        }
+        if (historyOpen) {
+          setHistoryOpen(false)
+          return
+        }
         if (slide) void closeSlide()
-        else collapse()
+        else void collapse()
       }}
     >
       <section
@@ -724,7 +989,13 @@ function App() {
             <img src="/ilm-mark.png" alt="" />
           </button>
         ) : (
-          <div className="panel">
+          <>
+          {collapsing && (
+            <span className="collapse-mark" aria-hidden="true">
+              <img src="/ilm-mark.png" alt="" />
+            </span>
+          )}
+          <div className={`panel${collapsing ? ' collapsing' : ''}`}>
             <header className="topbar">
               <div
                 className="drag-zone"
@@ -732,17 +1003,29 @@ function App() {
                 title="Drag to move · double-click to return to the corner"
                 onDoubleClick={() => void positionTopRight()}
               >
-                <span className="brand-mark">
+                <span className={`brand${inChat ? ' brand-out' : ''}`}>
+                  <span className="brand-mark">
+                    <img src="/ilm-mark.png" alt="" />
+                  </span>
+                  <span className="brand-title">ilm</span>
+                </span>
+                {inChat && (
+                  <span className="chat-title" key={`title-${chatId}`} title={chat?.title}>
+                    {chat?.title}
+                  </span>
+                )}
+              </div>
+              {inChat && (
+                <span className="corner-mark" key={`mark-${chatId}`} aria-hidden="true">
                   <img src="/ilm-mark.png" alt="" />
                 </span>
-                <span className="brand-title">ilm</span>
-              </div>
+              )}
               <button
                 className="icon-button close-button"
                 type="button"
                 title="Collapse"
                 aria-label="Collapse"
-                onClick={collapse}
+                onClick={() => void collapse()}
               >
                 <Minus size={16} />
               </button>
@@ -907,13 +1190,23 @@ function App() {
                 )}
               </div>
               <div className="toolbar-actions">
-                {messages.length > 0 && (
+                <button
+                  className={`icon-button${historyOpen ? ' active' : ''}`}
+                  type="button"
+                  title="Chat history"
+                  aria-label="Chat history"
+                  aria-pressed={historyOpen}
+                  onClick={() => setHistoryOpen((open) => !open)}
+                >
+                  <History size={16} />
+                </button>
+                {(inChat || historyOpen) && (
                   <button
                     className="icon-button"
                     type="button"
                     title="New chat"
                     aria-label="New chat"
-                    onClick={() => void newChat()}
+                    onClick={newChat}
                   >
                     <MessageSquarePlus size={16} />
                   </button>
@@ -927,8 +1220,38 @@ function App() {
               role="region"
               aria-label="Conversation"
             >
-              {messages.length === 0 ? (
-                <div className="welcome">
+              {historyOpen ? (
+                <div className="history">
+                  <div className="history-head">
+                    <strong>Your chats</strong>
+                    <span>{Object.keys(chats).length}</span>
+                  </div>
+                  {Object.values(chats).length ? (
+                    Object.values(chats)
+                      .sort((a, b) => b.updated - a.updated)
+                      .map((item) => (
+                        <div className={`history-row${item.id === chatId ? ' current' : ''}`} key={item.id}>
+                          <button className="history-open" type="button" onClick={() => openChat(item.id)}>
+                            <span>{item.title}</span>
+                            <small>{timeAgo(item.updated)}</small>
+                          </button>
+                          <button
+                            className="icon-button history-delete"
+                            type="button"
+                            title="Delete chat"
+                            aria-label={`Delete chat: ${item.title}`}
+                            onClick={() => deleteChat(item.id)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))
+                  ) : (
+                    <div className="history-empty">No chats yet. Your conversations will be saved here.</div>
+                  )}
+                </div>
+              ) : messages.length === 0 ? (
+                <div className={`welcome${welcomeLeaving ? ' leaving' : ''}`}>
                   <div className="welcome-content">
                     <h1>Make sense of your lectures.</h1>
                     <p>Ask a question about the files you’ve selected.</p>
@@ -940,7 +1263,13 @@ function App() {
                       <button
                         className="suggestion-card"
                         type="button"
-                        onClick={() => void send("What's in my latest lecture slides?")}
+                        onClick={() =>
+                          void send('Summarize my latest lecture slides', undefined, {
+                            prompt:
+                              'Give me an overview of my latest lecture slides: say in one sentence what the ' +
+                              'lecture is about, then list its main topics as short bullets.',
+                          })
+                        }
                       >
                         <span className="suggestion-copy"><strong>Summarize recent slides</strong></span>
                         <ChevronRight className="suggestion-arrow" size={16} />
@@ -949,7 +1278,7 @@ function App() {
                         className="suggestion-card"
                         type="button"
                         onClick={() => {
-                          setDraft('Explain slide 5 of ')
+                          setDraft('Explain slide 5 of my latest lecture')
                           inputRef.current?.focus()
                         }}
                       >
@@ -959,7 +1288,9 @@ function App() {
                       <button
                         className="suggestion-card"
                         type="button"
-                        onClick={() => void send('Quiz me')}
+                        onClick={() =>
+                          void send('Quiz me', undefined, { prompt: 'Quiz me on my latest lecture slides' })
+                        }
                       >
                         <span className="suggestion-copy"><strong>Quiz me</strong></span>
                         <ChevronRight className="suggestion-arrow" size={16} />
@@ -969,9 +1300,42 @@ function App() {
                 </div>
               ) : (
                 <div className="conversation">
-                  {messages.map((message) => (
+                  {messages.map((message) => {
+                    const siblings = chat ? siblingsOf(chat, message) : [message.id]
+                    const branch = siblings.indexOf(message.id)
+                    const branchSwitch = siblings.length > 1 && (
+                      <span className="branch-switch" aria-label={`Version ${branch + 1} of ${siblings.length}`}>
+                        <button
+                          type="button"
+                          aria-label="Previous version"
+                          disabled={busy || branch <= 0}
+                          onClick={() => switchBranch(message, -1)}
+                        >
+                          <ChevronLeft size={14} />
+                        </button>
+                        <span>{branch + 1}/{siblings.length}</span>
+                        <button
+                          type="button"
+                          aria-label="Next version"
+                          disabled={busy || branch >= siblings.length - 1}
+                          onClick={() => switchBranch(message, 1)}
+                        >
+                          <ChevronRight size={14} />
+                        </button>
+                      </span>
+                    )
+                    const cited = citedNumbers(message.text)
+                    const references = (message.citations ?? []).filter(
+                      (citation) => !cited.size || cited.has(citation.n),
+                    )
+                    const openCitation = (citation?: Citation) => {
+                      if (citation?.fid && citation.num) {
+                        void openSlide({ fid: citation.fid, num: citation.num, file: citation.file })
+                      }
+                    }
+                    return (
                     <article
-                      className={`message ${message.role}${message.pending ? ' pending' : ''}`}
+                      className={`message ${message.role}${message.pending ? ' pending' : ''}${editingId === message.id ? ' editing' : ''}`}
                       key={message.id}
                     >
                       {message.role === 'assistant' && (
@@ -981,7 +1345,51 @@ function App() {
                       )}
                       <div className="message-content">
                         {message.role === 'user' ? (
-                          <p>{message.text}</p>
+                          editingId === message.id ? (
+                            <div className="edit-box">
+                              <textarea
+                                value={editDraft}
+                                autoFocus
+                                rows={Math.min(6, Math.max(2, editDraft.split('\n').length))}
+                                aria-label="Edit message"
+                                onChange={(event) => setEditDraft(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter' && !event.shiftKey) {
+                                    event.preventDefault()
+                                    saveEdit(message)
+                                  }
+                                }}
+                              />
+                              <div className="edit-actions">
+                                <button type="button" onClick={() => setEditingId('')}>Cancel</button>
+                                <button
+                                  type="button"
+                                  className="primary"
+                                  disabled={busy || !editDraft.trim()}
+                                  onClick={() => saveEdit(message)}
+                                >
+                                  Send
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <p>{message.text}</p>
+                              <div className="message-actions user-actions">
+                                {branchSwitch}
+                                <button
+                                  className="action-button"
+                                  type="button"
+                                  title="Edit message"
+                                  aria-label="Edit message"
+                                  disabled={busy}
+                                  onClick={() => startEdit(message)}
+                                >
+                                  <Pencil size={13} />
+                                </button>
+                              </div>
+                            </>
+                          )
                         ) : (
                           <>
                             {message.pending && !message.text && (
@@ -1020,8 +1428,32 @@ function App() {
                               <ReactMarkdown
                                 remarkPlugins={[remarkGfm, remarkMath]}
                                 rehypePlugins={[rehypeKatex]}
+                                components={{
+                                  a: ({ href, children }) => {
+                                    if (href?.startsWith('#cite-')) {
+                                      const n = Number(href.slice(6))
+                                      const citation = message.citations?.find((item) => item.n === n)
+                                      return (
+                                        <button
+                                          className="cite-ref"
+                                          type="button"
+                                          title={citation ? citation.source : undefined}
+                                          aria-label={`Reference ${n}${citation ? `: ${citation.source}` : ''}`}
+                                          onClick={() => openCitation(citation)}
+                                        >
+                                          {n}
+                                        </button>
+                                      )
+                                    }
+                                    return (
+                                      <a href={href} target="_blank" rel="noreferrer">
+                                        {children}
+                                      </a>
+                                    )
+                                  },
+                                }}
                               >
-                                {normalizeMathMarkdown(message.text)}
+                                {linkCitations(normalizeMathMarkdown(message.text), message.citations)}
                               </ReactMarkdown>
                             ) : null}
                             {message.error && (
@@ -1034,16 +1466,55 @@ function App() {
                                   This reply wasn’t grounded in indexed course files. Verify any course-specific details.
                                 </p>
                               )}
-                            {message.sources && message.sources.length > 0 && (
-                              <div className="source-list" role="group" aria-label="Sources">
-                                <span className="source-list-label">Sources</span>
-                                {message.sources.map((source) => (
-                                  <span className="source-chip" key={source}>
-                                    <FileText size={12} />
-                                    <span>{source}</span>
-                                  </span>
-                                ))}
+                            {references.length > 0 ? (
+                              <div className="references" role="group" aria-label="References">
+                                <span className="references-label">References</span>
+                                <ol>
+                                  {references.map((citation) => (
+                                    <li key={citation.n}>
+                                      <button
+                                        type="button"
+                                        disabled={!citation.fid || !citation.num}
+                                        onClick={() => openCitation(citation)}
+                                      >
+                                        <span className="reference-n">[{citation.n}]</span>
+                                        <span className="reference-text">
+                                          {citation.file}
+                                          {citation.num ? <em>, slide {citation.num}</em> : null}
+                                        </span>
+                                      </button>
+                                    </li>
+                                  ))}
+                                </ol>
                               </div>
+                            ) : (
+                              <>
+                                {message.sources && message.sources.length > 0 && (
+                                  <div className="source-list" role="group" aria-label="Sources">
+                                    <span className="source-list-label">Sources</span>
+                                    {message.sources.map((source) => (
+                                      <span className="source-chip" key={source}>
+                                        <FileText size={12} />
+                                        <span>{source}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {message.slides && message.slides.length > 0 && (
+                                  <div className="citations">
+                                    {message.slides.map((reference) => (
+                                      <button
+                                        type="button"
+                                        key={`${reference.fid}-${reference.num}`}
+                                        aria-label={`Open ${reference.file}, slide ${reference.num}`}
+                                        onClick={() => void openSlide(reference)}
+                                      >
+                                        {reference.file} · Slide {reference.num}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </>
                             )}
                             {message.filename && (
                               <a
@@ -1056,39 +1527,41 @@ function App() {
                                 Download {message.filename}
                               </a>
                             )}
-                            {message.slides && message.slides.length > 0 && (
-                              <div className="citations">
-                                {message.slides.map((reference) => (
+                            {!message.pending && (message.text || message.error) && (
+                              <div className="message-actions">
+                                {message.text && (
                                   <button
+                                    className="copy-button"
                                     type="button"
-                                    key={`${reference.fid}-${reference.num}`}
-                                    aria-label={`Open ${reference.file}, slide ${reference.num}`}
-                                    onClick={() => void openSlide(reference)}
+                                    onClick={() => void copyMessage(message)}
                                   >
-                                    {reference.file} · Slide {reference.num}
+                                    {copiedMessageId === message.id ? (
+                                      <Check size={13} />
+                                    ) : (
+                                      <Copy size={13} />
+                                    )}
+                                    {copiedMessageId === message.id ? 'Copied' : 'Copy'}
                                   </button>
-                                ))}
-                              </div>
-                            )}
-                            {message.text && !message.pending && (
-                              <button
-                                className="copy-button"
-                                type="button"
-                                onClick={() => void copyMessage(message)}
-                              >
-                                {copiedMessageId === message.id ? (
-                                  <Check size={13} />
-                                ) : (
-                                  <Copy size={13} />
                                 )}
-                                {copiedMessageId === message.id ? 'Copied' : 'Copy'}
-                              </button>
+                                <button
+                                  className="copy-button"
+                                  type="button"
+                                  title="Write a new answer"
+                                  disabled={busy}
+                                  onClick={() => void regenerate(message)}
+                                >
+                                  <RefreshCw size={13} />
+                                  Retry
+                                </button>
+                                {branchSwitch}
+                              </div>
                             )}
                           </>
                         )}
                       </div>
                     </article>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>
@@ -1163,6 +1636,7 @@ function App() {
               </div>
             </footer>
           </div>
+          </>
         )}
       </section>
 
@@ -1206,12 +1680,21 @@ function App() {
             {slideLoading ? (
               <div className="slide-empty"><LoaderCircle className="spin" /></div>
             ) : slideInfo?.image && !slideImageFailed ? (
-              <img
-                className="slide-image"
-                src={`${API}/slide/${encodeURIComponent(slide.fid)}/${slide.num}.png`}
-                alt={slideInfo.title || `${slideInfo.kind} ${slide.num}`}
-                onError={() => setSlideImageFailed(true)}
-              />
+              <>
+                {!slideImageLoaded && (
+                  <div className="slide-empty slide-rendering" role="status">
+                    <LoaderCircle className="spin" />
+                    <span>Rendering the slide…</span>
+                  </div>
+                )}
+                <img
+                  className={`slide-image${slideImageLoaded ? '' : ' loading'}`}
+                  src={`${API}/slide/${encodeURIComponent(slide.fid)}/${slide.num}.png`}
+                  alt={slideInfo.title || `${slideInfo.kind} ${slide.num}`}
+                  onLoad={() => setSlideImageLoaded(true)}
+                  onError={() => setSlideImageFailed(true)}
+                />
+              </>
             ) : (
               <div className="slide-text">
                 <h2>{slideInfo?.title || `${slideInfo?.kind ?? 'Slide'} ${slide.num}`}</h2>

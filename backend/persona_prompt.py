@@ -72,7 +72,9 @@ FORMAT_RULES = (
     "Format the answer in Markdown: short paragraphs, **bold** key terms, '-' bullet lists, numbered steps for "
     "procedures and calculations, and a small table when comparing things. "
     "Write formulas in plain text on their own line inside backticks, e.g. `P(A|B) = P(A and B) / P(B)`. "
-    "Cite the slide you used in square brackets, like [Slide 5]."
+    "The slides are numbered [1], [2], ... Cite them inline like a research paper: put the number in square "
+    "brackets right after the sentence that uses it, like [1] or [2][3]. Use only those numbers, never "
+    "invent one, and do not add a separate sources list at the end."
 )
 
 # Used for normal questions when matching lecture slides were found.
@@ -102,8 +104,8 @@ QUIZ_PROMPT = (
     "Use the topic and conversation history to keep the quiz coherent and vary question types and difficulty. "
     "If the conversation shows you asked what topic they want, treat their next message as the topic and begin "
     "the quiz, not as an answer. If no topic is clear and no lecture material is supplied, ask what they want "
-    "to be quizzed on. When lecture material is supplied, base questions and grading on it and cite its slide "
-    "when available; otherwise use accurate general knowledge. Keep each turn concise."
+    "to be quizzed on. When lecture material is supplied, base questions and grading on it and cite the numbered "
+    "slide you used inline, like [2]; otherwise use accurate general knowledge. Keep each turn concise."
 )
 
 QUIZ_REVEAL_PROMPT = (

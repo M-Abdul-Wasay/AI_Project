@@ -114,6 +114,9 @@ class Msg(BaseModel):
     debug: bool = False                  # also return the exact prompt the model received
     user_id: str = "me"                  # whose long-term memory to use
     model: Optional[str] = None          # "strong" | "main" (default: CHAT_MODEL)
+    # The visible conversation the app is on, oldest first: [{"role": "user"|"assistant", "content": ...}].
+    # The app sends it because chats can be edited and branched, so the server's own log may be another branch.
+    history: Optional[list[dict]] = None
 
 
 class Note(BaseModel):
@@ -239,9 +242,17 @@ def _slide_ref(source):
     return f"{loc.capitalize()} of {name}" if name else source
 
 
+def _numbers(hits):
+    """Number each distinct source in the order it appears: these are the [1], [2] the model cites inline."""
+    order = {}
+    for h in hits:
+        order.setdefault(h["source"], len(order) + 1)
+    return order
+
+
 def _notes_block(hits, budget=NOTES_WORD_BUDGET):
-    """Slides as clearly separated blocks the model can cite. Stops at the word budget."""
-    out, used = [], 0
+    """Slides as clearly separated, numbered blocks the model can cite as [n]. Stops at the word budget."""
+    out, used, num = [], 0, _numbers(hits)
     for h in hits:
         words = h["text"].split()
         if used and used + len(words) > budget:
@@ -249,8 +260,20 @@ def _notes_block(hits, budget=NOTES_WORD_BUDGET):
         words = words[: max(60, budget - used)]
         used += len(words)
         title = f" - {h['title']}" if h.get("title") else ""
-        out.append(f"### [{_slide_ref(h['source'])}{title}]\n{' '.join(words)}")
+        out.append(f"### [{num[h['source']]}] {_slide_ref(h['source'])}{title}\n{' '.join(words)}")
     return "\n\n".join(out)
+
+
+def _citations(hits):
+    """The reference list under a reply: number, source label, and what the app needs to open the slide."""
+    out = []
+    for source, n in _numbers(hits).items():
+        path = next((h.get("path") for h in hits if h["source"] == source and h.get("path")), None)
+        mm = re.search(r"^(.*), (?:slide|page) (\d+)$", source)
+        out.append({"n": n, "source": source, "file": mm.group(1) if mm else source,
+                    "num": int(mm.group(2)) if mm else None,
+                    "fid": rag.file_id(path) if (rag is not None and path) else None})
+    return out
 
 
 def _slide_refs(hits, focus):
@@ -270,9 +293,18 @@ def _slide_refs(hits, focus):
     return refs
 
 
-def _history(sid, with_notes):
+def _turns(m, n_turns=6):
+    """The conversation so far: the branch the app is showing when it sent one, else the server's log."""
+    if m.history is not None:
+        turns = [{"role": t.get("role"), "content": str(t.get("content") or "")} for t in m.history
+                 if t.get("role") in ("user", "assistant") and t.get("content")]
+        return turns[-n_turns * 2:]
+    return get_context(m.session_id, n_turns=n_turns)
+
+
+def _history(m, with_notes):
     """Recent turns. When slides are attached, keep history short so the slides get the context space."""
-    turns = get_context(sid, n_turns=3 if with_notes else 6)
+    turns = _turns(m, n_turns=3 if with_notes else 6)
     cap = 600 if with_notes else 1500
     return [{"role": t["role"], "content": t["content"][:cap]} for t in turns]
 
@@ -288,6 +320,10 @@ def _focus_for(m, files):
     """Which file is this conversation about? (named in this message, or remembered from before)"""
     focus = FOCUS.get(m.session_id)
     mentioned = chat_logic.match_files(m.text, files) if files else []
+    if not mentioned and files and chat_logic.wants_latest(m.text):   # "my latest slides" -> newest file
+        newest = chat_logic.latest_file(m.text, files)
+        if newest:
+            mentioned = [newest]
     if mentioned:
         focus = {"path": mentioned[0], "name": os.path.basename(mentioned[0])}
         FOCUS[m.session_id] = focus
@@ -385,7 +421,7 @@ async def _retrieve(m, focus, mentioned, scope_paths=None):
     if focus and (mentioned or followup):                    # stay inside the file you are discussing
         path, mode = focus["path"], "focused"
     if followup:                                             # "explain that again": add the previous question
-        prev = [x["content"] for x in get_context(m.session_id) if x["role"] == "user"]
+        prev = [x["content"] for x in _turns(m) if x["role"] == "user"]
         if prev:
             query = prev[-1] + " " + m.text
     max_dist = MAX_DIST_FOLDER if (m.folder_id or path) else MAX_DIST_ALL
@@ -646,13 +682,18 @@ async def _answer(m, uid, hits, mode, focus, quiz_state=None):
                     f"Quiz topic: {quiz_state['topic']}\n{material}"
                     f"Current quiz question: {question}\n"
                     f"The learner's answer is: {m.text}\n"
-                    "Address them directly: say whether this answer is correct and why, then ask one new question. "
+                    "Work the answer out step by step from the lecture material before you grade it. "
+                    "Address them directly: say whether this answer is correct and why, then ask one new question "
+                    "about a different idea from the material; never repeat the current question. "
                     "Do not describe the learner in third person."
                 )
         else:
             system = pp.with_facts(pp.QUIZ_PROMPT, _facts(uid))
             user_msg = (
-                f"Lecture material:\n\n{notes}\n\n---\nStudent's message: {m.text}"
+                f"Lecture material:\n\n{notes}\n\n---\nStudent's message: {m.text}\n"
+                "This is the start of the quiz. Nothing has been answered yet, so do not grade anything. "
+                "Ask exactly one clear question that can be answered from the lecture material above, "
+                "and cite the material it comes from, like [1]."
                 if notes else m.text
             )
         use_solver, max_tokens, temp = bool(notes) or strong, 500, 0.4
@@ -660,12 +701,14 @@ async def _answer(m, uid, hits, mode, focus, quiz_state=None):
         system = pp.with_facts(pp.TUTOR_PROMPT if mode == "outline" else pp.STUDY_PROMPT, _facts(uid))
         task = ("List what this file covers as a short outline, one bullet per topic, then offer to explain any of them."
                 if mode == "outline" else m.text)
-        user_msg = f"Lecture slides:\n\n{_notes_block(hits)}\n\n---\nStudent's question: {task}"
+        user_msg = (f"Lecture slides:\n\n{_notes_block(hits)}\n\n---\nStudent's question: {task}\n\n"
+                    "Cite the numbered slides inline, like a research paper: end each sentence that uses a slide "
+                    "with its number in square brackets, e.g. [1] or [2][3].")
         use_solver, max_tokens, temp = True, 900, 0.3
     else:
         system = pp.with_facts(pp.CHAT_PROMPT_STRONG if strong else pp.SYSTEM_PROMPT, _facts(uid))
         user_msg, use_solver, max_tokens, temp = m.text, strong, 600, 0.5
-    messages = [{"role": "system", "content": system}] + _history(m.session_id, bool(hits)) + \
+    messages = [{"role": "system", "content": system}] + _history(m, bool(hits) or bool(quiz_state and quiz_state.get("notes"))) + \
                [{"role": "user", "content": user_msg}]
 
     reply, ttft, n, elapsed = "", 0.0, 0, 0.0
@@ -673,8 +716,13 @@ async def _answer(m, uid, hits, mode, focus, quiz_state=None):
         reply += tok
         yield sse({"token": tok})
 
+    cited_hits = quiz_state["hits"] if (quiz_state is not None and quiz_state.get("hits")) else hits
+    marked = _cite_inline(reply, cited_hits)
+    marked_changed = marked != reply
+    reply = marked
     if quiz_state is not None:
         quiz_state["previous_reply"] = reply
+    cited = quiz_state["hits"] if (quiz_state is not None and quiz_state.get("hits")) else hits
     sources = (
         quiz_state.get("sources", [])
         if quiz_state is not None and quiz_state.get("notes")
@@ -698,9 +746,81 @@ async def _answer(m, uid, hits, mode, focus, quiz_state=None):
         "mode": mode,
         "focus": focus["name"] if focus else None,
         "solver": use_solver,
-        **_slide_refs(hits, focus),
+        **_slide_refs(cited, focus),
+        "citations": _citations(cited),
+        **({"text": reply} if marked_changed else {}),
         **({"prompt": system + "\n\n--------\n" + user_msg} if m.debug else {}),
     })
+
+
+_WORD = re.compile(r"[a-z][a-z0-9]{3,}")
+_STOP = set("this that with from have will what when which their there these those then than into your more "
+            "also such each been were they them only some most other about would could should using used".split())
+
+
+def _cite_inline(reply, hits):
+    """If the model cited nothing, add [n] after each paragraph to the slide it overlaps most (like a paper)."""
+    if not hits or re.search(r"\[\d+\]", reply):
+        return reply
+    nums = _numbers(hits)
+    words = {}
+    for h in hits:
+        words.setdefault(h["source"], set()).update(w for w in _WORD.findall(h["text"].lower()) if w not in _STOP)
+    out, fence = [], False
+    for para in reply.split("\n\n"):
+        if para.lstrip().startswith(("```", "$$", "\\[")) or para.count("```") % 2:
+            fence ^= para.count("```") % 2 == 1
+            out.append(para)
+            continue
+        mine = {w for w in _WORD.findall(para.lower()) if w not in _STOP}
+        best, score = None, 0
+        for source, ws in words.items():
+            common = len(mine & ws)
+            if common > score:
+                best, score = source, common
+        if not fence and best and score >= 3 and len(mine) >= 5 and not para.rstrip().endswith(":"):
+            para = para.rstrip() + f" [{nums[best]}]"
+        out.append(para)
+    return "\n\n".join(out)
+
+
+QUIZ_ASK_TOPIC = "Sure! What should I quiz you on?"
+
+
+def _plain(text):
+    return re.sub(r"\s+", " ", re.sub(r"\[\d+\]", "", text or "")).strip()
+
+
+def _follow_branch(m):
+    """Chats can be edited and branched, so per-chat server state must match the branch the app sent."""
+    if m.history is None:
+        return
+    sid = m.session_id
+    if not m.history:                                       # a fresh start (or an edit of the first message)
+        for state in (QUIZ_SESSIONS, FOCUS, LAST_REPLY):
+            state.pop(sid, None)
+        return
+    quiz = QUIZ_SESSIONS.get(sid)
+    if quiz is None:
+        return
+    users = [t.get("content", "") for t in m.history if t.get("role") == "user"]
+    if not any(chat_logic.is_quiz_request(u) for u in users):
+        QUIZ_SESSIONS.pop(sid, None)                        # this branch never started a quiz
+        return
+    last_bot = next((t.get("content", "") for t in reversed(m.history) if t.get("role") == "assistant"), "")
+    quiz["awaiting_topic"] = _plain(last_bot).startswith(QUIZ_ASK_TOPIC)
+    quiz["previous_reply"] = "" if quiz["awaiting_topic"] else last_bot
+
+
+def _quiz_sample(chunks, focus, budget=900):
+    """Slides spread evenly over a whole file (skipping near-empty ones), so a quiz covers the lecture."""
+    chunks = [c for c in chunks if len(c["text"].split()) >= 12] or chunks
+    if not chunks:
+        return []
+    step = max(1, len(chunks) // 8)
+    picked = chunks[::step][:8]
+    per = max(60, budget // max(1, len(picked)))
+    return [{**c, "text": " ".join(c["text"].split()[:per]), "path": focus["path"], "dist": 0.0} for c in picked]
 
 
 # ================================================================ 5. routes: chat
@@ -731,6 +851,8 @@ async def chat(m: Msg):
             scope_path = indexer.validate_scope(m.folder_id, m.folder_path)
         except ValueError as e:
             raise HTTPException(400, str(e))
+
+    _follow_branch(m)
 
     # 1) memory commands: handled by code, not by the model
     events = user_memory.extract(m.text)
@@ -775,6 +897,7 @@ async def chat(m: Msg):
         QUIZ_SESSIONS[m.session_id] = {
             "notes": "",
             "sources": [],
+            "hits": [],
             "previous_reply": "",
             "topic": topic,
             "awaiting_topic": not bool(topic),
@@ -801,8 +924,17 @@ async def chat(m: Msg):
         or chat_logic.needs_course_context(m.text)
         or (focus and chat_logic.is_followup(m.text))
     )
+    quiz_start = chat_logic.is_quiz_request(m.text)
+    if quiz_start and quiz_state is not None and quiz_state["awaiting_topic"] and not mentioned:
+        return _instant(m, QUIZ_ASK_TOPIC + " Name a lecture or a topic, or say "
+                           "**my latest slides**.", "quiz")
     try:
-        hits, mode, focus = await _retrieve(m, focus, mentioned, scoped_paths)
+        if quiz_start and mentioned and focus and rag is not None:   # "quiz me on my latest slides"
+            hits, mode = _quiz_sample(await asyncio.to_thread(rag.file_chunks, focus["path"]), focus), "quiz"
+        elif quiz_start and not (quiz_state and quiz_state["topic"]):  # bare "quiz me": ask for a topic first
+            hits, mode = [], "none"
+        else:
+            hits, mode, focus = await _retrieve(m, focus, mentioned, scoped_paths)
     except Exception:
         logger.exception("Course retrieval failed")
         if requires_course_context:
@@ -814,6 +946,7 @@ async def chat(m: Msg):
     if quiz_state is not None and not quiz_state["notes"] and hits:
         quiz_state["notes"] = _notes_block(hits)
         quiz_state["sources"] = list(dict.fromkeys(h["source"] for h in hits))
+        quiz_state["hits"] = hits
     if quiz_state is not None and quiz_state["awaiting_topic"]:
         if not chat_logic.is_quiz_request(m.text):
             quiz_state["topic"] = m.text

@@ -13,7 +13,7 @@ OVERVIEW = re.compile(
     r"summar\w*|overview|outline|"
     r"what(?:'s|\s+is|\s+are|\s+does)?\s+(?:in|inside|covered|contained)\b|"
     r"what\s+(?:does|do)\s+(?:it|this|that|these)\s+(?:cover|contain|say|talk)|"
-    r"explain\s+(?:me\s+)?(?:this|these|the|that)\s+(?:\w+\s+)?(?:slides?|file|lecture|deck|ppt|pptx|presentation|pdf|notes)|"
+    r"explain\s+(?:me\s+)?(?:this|these|the|that|my)\s+(?:\w+\s+)?(?:slides?|file|lecture|deck|ppt|pptx|presentation|pdf|notes)|"
     r"go\s+(?:through|over)|walk\s+me\s+through|"
     r"check\s+(?:it|this|that)\s+out|take\s+a\s+look|look\s+(?:at|into)\s+(?:it|this|that)|"
     r"tell\s+me\s+about\s+(?:this|these|the)\s+(?:slides?|file|lecture|deck|pdf)"
@@ -223,3 +223,43 @@ def needs_course_context(text):
         or is_solve(text)
         or is_walkthrough(text)
     )
+
+
+# "my latest slides", "the newest lecture", "most recent pdf", "the file I just downloaded"
+_LATEST_NOUN = r"(?:lectures?|files?|slides?|decks?|ppts?|pptx|pdfs?|docs?|docx|presentations?|notes|uploads?|downloads?|material)"
+LATEST = re.compile(
+    rf"\b(?:latest|newest|most\s+recent(?:ly\s+(?:added|downloaded|uploaded))?|recent)\s+(?:\w+\s+){{0,2}}{_LATEST_NOUN}\b|"
+    rf"\bnew\s+{_LATEST_NOUN}\b|"
+    rf"\blast\s+(?:\w+\s+)?(?:lectures?|files?|decks?|ppts?|pptx|pdfs?|presentations?|uploads?|downloads?)\b|"
+    rf"\b{_LATEST_NOUN}\s+(?:i|we)\s+(?:just|recently)\s+(?:got|added|downloaded|uploaded|saved)\b",
+    re.I,
+)
+SLIDE_TYPES = (".pptx", ".ppt", ".pdf")
+
+
+def wants_latest(text):
+    """Is the question about the most recently added file, rather than one named in it?"""
+    return bool(LATEST.search(text))
+
+
+def latest_file(text, files, mtime=os.path.getmtime):
+    """Path of the newest file in `files` = [(path, name)]. Slides/lectures prefer PPTX/PDF; 'pdf' means PDF only."""
+    if re.search(r"\bpdfs?\b", text, re.I):
+        allowed = (".pdf",)
+    elif re.search(r"\b(?:ppts?|pptx|powerpoints?|presentations?|decks?)\b", text, re.I):
+        allowed = (".pptx", ".ppt")
+    elif re.search(r"\b(?:slides?|lectures?)\b", text, re.I):
+        allowed = SLIDE_TYPES
+    else:
+        allowed = None
+    best = None
+    for path, _name in files:
+        if allowed and os.path.splitext(path)[1].lower() not in allowed:
+            continue
+        try:
+            t = mtime(path)
+        except OSError:
+            continue
+        if best is None or t > best[0]:
+            best = (t, path)
+    return best[1] if best else None

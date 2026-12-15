@@ -1,61 +1,118 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+/// Window sizes in logical pixels. The window is exactly as big as what it shows (no cutouts, no
+/// invisible area): the bubble plus room for its soft shadow, the chat panel, or slide + panel.
+fn layout_size(layout: &str) -> Result<(f64, f64), String> {
+    match layout {
+        "bubble" => Ok((66.0, 66.0)),
+        "panel" => Ok((420.0, 600.0)),
+        "preview" => Ok((932.0, 600.0)),
+        _ => Err("Unknown Ilm window layout.".to_string()),
+    }
+}
+
 #[cfg(target_os = "windows")]
-#[tauri::command]
-fn set_window_region(
-    window: tauri::WebviewWindow,
-    layout: String,
-) -> Result<(), String> {
+mod native {
     use std::ffi::c_void;
 
     #[link(name = "user32")]
     extern "system" {
-        fn SetWindowRgn(
+        pub fn SetWindowPos(
             hwnd: *mut c_void,
-            region: *mut c_void,
-            redraw: i32,
+            after: *mut c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
         ) -> i32;
+        pub fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
+        pub fn SetWindowRgn(hwnd: *mut c_void, region: *mut c_void, redraw: i32) -> i32;
     }
-    #[link(name = "gdi32")]
+    #[link(name = "dwmapi")]
     extern "system" {
-        fn CreateEllipticRgn(left: i32, top: i32, right: i32, bottom: i32) -> *mut c_void;
-        fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> *mut c_void;
-        fn DeleteObject(object: *mut c_void) -> i32;
+        pub fn DwmSetWindowAttribute(hwnd: *mut c_void, attribute: u32, value: *const c_void, size: u32) -> i32;
     }
 
-    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    let size = window.inner_size().map_err(|error| error.to_string())?;
-    let scale = window.scale_factor().map_err(|error| error.to_string())?;
-    let width = i32::try_from(size.width).map_err(|error| error.to_string())?;
-    let height = i32::try_from(size.height).map_err(|error| error.to_string())?;
-    let panel_width = (420.0 * scale).round() as i32;
-    let bubble_size = (54.0 * scale).round() as i32;
-    let region = unsafe {
-        match layout.as_str() {
-            "bubble" => CreateEllipticRgn(
-                (width - bubble_size).max(0),
-                0,
-                width,
-                bubble_size.min(height),
-            ),
-            "panel" => CreateRectRgn((width - panel_width).max(0), 0, width, height),
-            "preview" => CreateRectRgn(0, 0, width, height),
-            _ => return Err("Unknown Ilm window layout.".to_string()),
-        }
-    };
+    pub const SWP_NOZORDER: u32 = 0x0004;
+    pub const SWP_NOACTIVATE: u32 = 0x0010;
+    pub const SWP_NOCOPYBITS: u32 = 0x0100;
+    pub const SW_HIDE: i32 = 0;
+    pub const SW_SHOWNOACTIVATE: i32 = 4;
 
-    if region.is_null() {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-
-    let applied = unsafe { SetWindowRgn(hwnd.0, region, 1) };
-    if applied == 0 {
+    /// Turn off Windows' own fade/zoom when the window is shown or hidden. That animation drew a
+    /// snapshot of the whole window: the afterimage in the middle of the screen.
+    pub fn disable_transitions(hwnd: *mut c_void) {
+        const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+        let on: i32 = 1;
         unsafe {
-            DeleteObject(region);
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                &on as *const i32 as *const c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
         }
-        Err(std::io::Error::last_os_error().to_string())
-    } else {
+    }
+}
+
+/// Resize the window for a layout, keeping its top-right corner fixed (the widget lives there).
+/// When it grows, it is hidden and stays hidden until the page has drawn at the new size and calls
+/// reveal_window, so no old, stretched picture is ever shown. Shrinking is done in one step.
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn set_window_region(window: tauri::WebviewWindow, layout: String) -> Result<(), String> {
+    use native::*;
+    let (w, h) = layout_size(&layout)?;
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?.0;
+    let scale = window.scale_factor().map_err(|error| error.to_string())?;
+    let (width, height) = ((w * scale).round() as i32, (h * scale).round() as i32);
+    let position = window.outer_position().map_err(|error| error.to_string())?;
+    let current = window.outer_size().map_err(|error| error.to_string())?;
+    let right = position.x + current.width as i32;
+    if current.width as i32 == width && current.height as i32 == height {
+        return Ok(());
+    }
+    let growing = width > current.width as i32 || height > current.height as i32;
+
+    disable_transitions(hwnd);
+    unsafe {
+        SetWindowRgn(hwnd, std::ptr::null_mut(), 0);
+        if growing {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+        let ok = SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            right - width,
+            position.y,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
+        );
+        if ok == 0 {
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Show the window again after set_window_region hid it to grow (see above).
+#[tauri::command]
+fn reveal_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let hwnd = window.hwnd().map_err(|error| error.to_string())?.0;
+        native::disable_transitions(hwnd);
+        unsafe {
+            native::ShowWindow(hwnd, native::SW_SHOWNOACTIVATE);
+        }
         Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        window.show().map_err(|error| error.to_string())
     }
 }
 
@@ -63,12 +120,7 @@ fn set_window_region(
 #[tauri::command]
 fn set_window_region(window: tauri::WebviewWindow, layout: String) -> Result<(), String> {
     let scale = window.scale_factor().map_err(|error| error.to_string())?;
-    let (logical_width, logical_height) = match layout.as_str() {
-        "bubble" => (54, 54),
-        "panel" => (420, 600),
-        "preview" => (932, 600),
-        _ => return Err("Unknown Ilm window layout.".to_string()),
-    };
+    let (logical_width, logical_height) = layout_size(&layout)?;
     let width = (logical_width as f64 * scale).round() as u32;
     let height = (logical_height as f64 * scale).round() as u32;
     let position = window.outer_position().map_err(|error| error.to_string())?;
@@ -85,7 +137,19 @@ fn set_window_region(window: tauri::WebviewWindow, layout: String) -> Result<(),
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![set_window_region])
+        .setup(|_app| {
+            #[cfg(target_os = "windows")]
+            {
+                use tauri::Manager;
+                if let Some(window) = _app.get_webview_window("main") {
+                    if let Ok(hwnd) = window.hwnd() {
+                        native::disable_transitions(hwnd.0);
+                    }
+                }
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![set_window_region, reveal_window])
         .run(tauri::generate_context!())
         .expect("error while running Ilm");
 }
